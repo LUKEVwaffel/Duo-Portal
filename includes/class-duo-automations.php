@@ -1,0 +1,227 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Duo Portal Automations
+ *
+ * Registers daily WordPress cron events and sends reminder emails for:
+ *   - Milestones waiting on client for more than N days
+ *   - Overdue milestones
+ *   - Reports due within 2 days
+ */
+class Duo_Automations {
+
+	const HOOK_DAILY = 'duo_daily_automations';
+
+	/* ── Bootstrap ─────────────────────────────────── */
+
+	public static function init(): void {
+		add_action( self::HOOK_DAILY, array( __CLASS__, 'run_daily' ) );
+
+		if ( ! wp_next_scheduled( self::HOOK_DAILY ) ) {
+			wp_schedule_event( strtotime( 'tomorrow 08:00:00' ), 'daily', self::HOOK_DAILY );
+		}
+	}
+
+	public static function deactivate(): void {
+		$ts = wp_next_scheduled( self::HOOK_DAILY );
+		if ( $ts ) {
+			wp_unschedule_event( $ts, self::HOOK_DAILY );
+		}
+	}
+
+	/* ── Daily runner ──────────────────────────────── */
+
+	public static function run_daily(): void {
+		self::remind_waiting_on_client();
+		self::remind_overdue_milestones();
+		self::remind_reports_due();
+	}
+
+	/* ── Waiting-on-client reminders ───────────────── */
+
+	/**
+	 * Email agency when a milestone has been in "waiting_on_client" for >= 3 days.
+	 */
+	private static function remind_waiting_on_client(): void {
+		global $wpdb;
+		$milestones = Duo_DB::table( 'milestones' );
+		$clients    = Duo_DB::table( 'clients' );
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT m.id, m.title, m.waiting_reason, m.due_date,
+				        c.id AS client_id, c.name AS client_name,
+				        DATEDIFF(%s, m.created_at) AS days_waiting
+				 FROM {$milestones} m
+				 INNER JOIN {$clients} c ON m.client_id = c.id
+				 WHERE m.status = 'waiting_on_client'
+				   AND c.notify_waiting = 1
+				   AND DATEDIFF(%s, m.created_at) >= 3
+				   AND DATEDIFF(%s, m.created_at) %% 3 = 0",
+				current_time( 'Y-m-d' ),
+				current_time( 'Y-m-d' ),
+				current_time( 'Y-m-d' )
+			)
+		);
+
+		if ( empty( $rows ) ) return;
+
+		$agency_email = get_option( 'admin_email' );
+		$site_name    = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
+		$portal_url   = home_url( '/' . DUO_PORTAL_SLUG );
+
+		$trows = '';
+		foreach ( $rows as $row ) {
+			$days  = (int) $row->days_waiting;
+			$label = $days . ' day' . ( $days !== 1 ? 's' : '' );
+			$trows .= '<tr style="border-top:1px solid #e5e7eb;">'
+				. '<td style="padding:10px 0;font-size:14px;color:#111827;">' . esc_html( $row->client_name ) . '</td>'
+				. '<td style="padding:10px 0;font-size:14px;color:#374151;">' . esc_html( $row->title ) . '</td>'
+				. '<td style="padding:10px 0;font-size:14px;color:#6b7280;white-space:nowrap;">' . esc_html( $label ) . '</td>'
+				. '</tr>';
+		}
+
+		$count     = count( $rows );
+		$tbl_html  = '<p style="margin:0 0 16px;color:#374151;font-size:15px;line-height:1.65;">The following ' . $count . ' milestone' . ( $count !== 1 ? 's are' : ' is' ) . ' awaiting a client response.</p>'
+			. '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;border-collapse:collapse;">'
+			. '<thead><tr>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Client</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Milestone</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Waiting</th>'
+			. '</tr></thead><tbody>' . $trows . '</tbody></table>';
+
+		$html = Duo_Email::build( array(
+			'heading'    => $count . ' milestone' . ( $count !== 1 ? 's' : '' ) . ' awaiting client response',
+			'intro'      => 'This is an automated reminder from your Duo Client Portal.',
+			'body_lines' => array(),
+			'cta_label'  => 'View Portal',
+			'cta_url'    => $portal_url,
+		) );
+		$html = str_replace( '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px;">', $tbl_html . '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px;">', $html );
+
+		Duo_Email::send_html( $agency_email, "{$site_name}: " . $count . ' milestone' . ( $count !== 1 ? 's' : '' ) . ' awaiting client response', $html );
+	}
+
+	/* ── Overdue milestone reminders ───────────────── */
+
+	private static function remind_overdue_milestones(): void {
+		global $wpdb;
+		$milestones = Duo_DB::table( 'milestones' );
+		$clients    = Duo_DB::table( 'clients' );
+
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT m.id, m.title, m.status, m.due_date,
+				        c.id AS client_id, c.name AS client_name,
+				        DATEDIFF(%s, m.due_date) AS days_overdue
+				 FROM {$milestones} m
+				 INNER JOIN {$clients} c ON m.client_id = c.id
+				 WHERE m.status NOT IN ('completed')
+				   AND c.notify_overdue = 1
+				   AND m.due_date < %s
+				 ORDER BY m.due_date ASC",
+				current_time( 'Y-m-d' ),
+				current_time( 'Y-m-d' )
+			)
+		);
+
+		if ( empty( $rows ) ) return;
+
+		$agency_email = get_option( 'admin_email' );
+		$site_name    = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
+		$portal_url   = home_url( '/' . DUO_PORTAL_SLUG );
+
+		$trows = '';
+		foreach ( $rows as $row ) {
+			$days  = (int) $row->days_overdue;
+			$slbl  = self::milestone_status_label( $row->status );
+			$trows .= '<tr style="border-top:1px solid #e5e7eb;">'
+				. '<td style="padding:10px 0;font-size:14px;color:#111827;">' . esc_html( $row->client_name ) . '</td>'
+				. '<td style="padding:10px 0;font-size:14px;color:#374151;">' . esc_html( $row->title ) . '</td>'
+				. '<td style="padding:10px 0;font-size:14px;color:#6b7280;">' . esc_html( $slbl ) . '</td>'
+				. '<td style="padding:10px 0;white-space:nowrap;"><span style="background:#fef2f2;color:#dc2626;font-size:12px;font-weight:600;padding:2px 8px;border-radius:4px;">' . $days . 'd overdue</span></td>'
+				. '</tr>';
+		}
+
+		$count    = count( $rows );
+		$tbl_html = '<p style="margin:0 0 16px;color:#374151;font-size:15px;line-height:1.65;">The following ' . $count . ' milestone' . ( $count !== 1 ? 's are' : ' is' ) . ' past their due date and require immediate attention.</p>'
+			. '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;border-collapse:collapse;">'
+			. '<thead><tr>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Client</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Milestone</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Status</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Overdue</th>'
+			. '</tr></thead><tbody>' . $trows . '</tbody></table>';
+
+		$html = Duo_Email::build( array(
+			'heading'    => $count . ' overdue milestone' . ( $count !== 1 ? 's' : '' ) . ' require attention',
+			'intro'      => 'This is an automated reminder from your Duo Client Portal.',
+			'body_lines' => array(),
+			'cta_label'  => 'Review Milestones',
+			'cta_url'    => $portal_url,
+		) );
+		$html = str_replace( '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px;">', $tbl_html . '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px;">', $html );
+
+		Duo_Email::send_html( $agency_email, "{$site_name}: " . $count . ' overdue milestone' . ( $count !== 1 ? 's' : '' ), $html );
+
+	}
+
+	/* ── Report due reminders ──────────────────────── */
+
+	private static function remind_reports_due(): void {
+		$due = Duo_DB::get_all_reports_due( 2, null, true ); // true = only notify_reports=1
+
+		if ( empty( $due ) ) return;
+
+		$agency_email = get_option( 'admin_email' );
+		$site_name    = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
+		$portal_url   = home_url( '/' . DUO_PORTAL_SLUG );
+
+		$trows = '';
+		foreach ( $due as $r ) {
+			$days     = (int) $r->days_until_due;
+			$when     = $days === 0 ? 'Today' : 'In ' . $days . ' day' . ( $days !== 1 ? 's' : '' );
+			$badge_bg = $days === 0 ? '#fef2f2' : '#fffbeb';
+			$badge_cl = $days === 0 ? '#dc2626' : '#d97706';
+			$trows   .= '<tr style="border-top:1px solid #e5e7eb;">'
+				. '<td style="padding:10px 0;font-size:14px;color:#111827;">' . esc_html( $r->client_name ) . '</td>'
+				. '<td style="padding:10px 0;font-size:14px;color:#374151;">' . esc_html( $r->title ) . '</td>'
+				. '<td style="padding:10px 0;white-space:nowrap;"><span style="background:' . $badge_bg . ';color:' . $badge_cl . ';font-size:12px;font-weight:600;padding:2px 8px;border-radius:4px;">' . esc_html( $when ) . '</span></td>'
+				. '</tr>';
+		}
+
+		$count    = count( $due );
+		$tbl_html = '<p style="margin:0 0 16px;color:#374151;font-size:15px;line-height:1.65;">The following ' . $count . ' report' . ( $count !== 1 ? 's are' : ' is' ) . ' due within the next 48 hours. Please prepare and deliver them on schedule.</p>'
+			. '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;border-collapse:collapse;">'
+			. '<thead><tr>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Client</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Report</th>'
+			. '<th style="padding:0 0 8px;font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;text-align:left;border-bottom:2px solid #e5e7eb;">Due</th>'
+			. '</tr></thead><tbody>' . $trows . '</tbody></table>';
+
+		$html = Duo_Email::build( array(
+			'heading'    => $count . ' report' . ( $count !== 1 ? 's' : '' ) . ' due within 48 hours',
+			'intro'      => 'This is an automated reminder from your Duo Client Portal.',
+			'body_lines' => array(),
+			'cta_label'  => 'Deliver Reports',
+			'cta_url'    => $portal_url,
+		) );
+		$html = str_replace( '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px;">', $tbl_html . '<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:32px 0 8px;">', $html );
+
+		Duo_Email::send_html( $agency_email, "{$site_name}: " . $count . ' report' . ( $count !== 1 ? 's' : '' ) . ' due within 48 hours', $html );
+
+	}
+
+	/* ── Helpers ───────────────────────────────────── */
+
+	private static function milestone_status_label( string $status ): string {
+		$labels = array(
+			'not_started'       => 'Not Started',
+			'in_progress'       => 'In Progress',
+			'waiting_on_client' => 'Waiting on Client',
+			'completed'         => 'Completed',
+		);
+		return $labels[ $status ] ?? $status;
+	}
+}
