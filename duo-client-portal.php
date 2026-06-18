@@ -22,6 +22,11 @@ if ( ! defined( 'DUO_PORTAL_SLUG' ) ) {
 
 /* ── Autoload includes ─────────────────────────────────── */
 require_once DUO_PORTAL_DIR . 'includes/class-duo-db.php';
+
+// Domain repositories (Duo_DB god-object split). Loaded before consumers.
+foreach ( glob( DUO_PORTAL_DIR . 'includes/repos/class-duo-repo-*.php' ) as $duo_repo_file ) {
+	require_once $duo_repo_file;
+}
 require_once DUO_PORTAL_DIR . 'includes/class-duo-router.php';
 require_once DUO_PORTAL_DIR . 'includes/class-duo-assets.php';
 require_once DUO_PORTAL_DIR . 'includes/class-duo-email.php';
