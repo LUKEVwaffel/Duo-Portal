@@ -620,6 +620,23 @@ class Duo_REST {
 		return is_user_logged_in() && Duo_DB::is_agency();
 	}
 
+	/**
+	 * Lightweight per-IP rate limit for the public flare endpoint.
+	 * Allows FLARE_MAX reports per FLARE_WINDOW seconds per IP. Returns true when over the limit.
+	 */
+	private static function flare_rate_limited(): bool {
+		$max    = 30;   // reports
+		$window = 60;   // seconds
+		$ip     = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+		$key    = 'duo_flare_rl_' . md5( $ip );
+		$count  = (int) get_transient( $key );
+		if ( $count >= $max ) {
+			return true;
+		}
+		set_transient( $key, $count + 1, $window );
+		return false;
+	}
+
 	/* ══════════════════════════════════════════════════════
 	   Helpers
 	   ══════════════════════════════════════════════════════ */
@@ -2141,6 +2158,12 @@ class Duo_REST {
 	 * POST /flare -- log a JS error or user report.
 	 */
 	public static function flare_log( \WP_REST_Request $request ): \WP_REST_Response {
+		// This route is intentionally public (catches JS errors on the login page),
+		// so guard the unauthenticated write against flooding and oversized payloads.
+		if ( ! is_user_logged_in() && self::flare_rate_limited() ) {
+			return new \WP_REST_Response( array( 'error' => 'rate limited' ), 429 );
+		}
+
 		$type    = sanitize_text_field( $request->get_param( 'type' ) ?: 'js_error' );
 		$message = sanitize_text_field( $request->get_param( 'message' ) ?: '' );
 
@@ -2148,14 +2171,17 @@ class Duo_REST {
 			return new \WP_REST_Response( array( 'error' => 'message required' ), 400 );
 		}
 
+		// Length caps -- prevent flare_events bloat from huge messages/stacks.
+		$message = mb_substr( $message, 0, 500 );
+
 		$allowed_types = array( 'js_error', 'js_promise', 'user_report' );
 		if ( ! in_array( $type, $allowed_types, true ) ) {
 			$type = 'js_error';
 		}
 
 		$data = array(
-			'url'   => sanitize_text_field( $request->get_param( 'url' ) ?: '' ),
-			'stack' => sanitize_textarea_field( $request->get_param( 'stack' ) ?: '' ),
+			'url'   => mb_substr( sanitize_text_field( $request->get_param( 'url' ) ?: '' ), 0, 1000 ),
+			'stack' => mb_substr( sanitize_textarea_field( $request->get_param( 'stack' ) ?: '' ), 0, 5000 ),
 		);
 
 		if ( is_user_logged_in() ) {
