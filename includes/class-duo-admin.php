@@ -50,7 +50,7 @@ class Duo_Admin {
 	 */
 	public static function render_portal_frame(): void {
 		$url         = home_url( '/' . DUO_PORTAL_SLUG );
-		$unresolved  = Duo_DB::count_unresolved_flare_events();
+		$unresolved  = Duo_Repo_Activity::count_unresolved_flare_events();
 		?>
 		<style>
 			/* Stretch iframe to fill the admin content area */
@@ -539,9 +539,9 @@ class Duo_Admin {
 		$per     = 25;
 		$offset  = ( $page - 1 ) * $per;
 
-		$stats  = Duo_DB::get_flare_stats();
-		$events = Duo_DB::get_flare_events( $filter === 'all' ? null : $filter, $per, $offset );
-		$top    = Duo_DB::get_flare_top_errors( 5 );
+		$stats  = Duo_Repo_Activity::get_flare_stats();
+		$events = Duo_Repo_Activity::get_flare_events( $filter === 'all' ? null : $filter, $per, $offset );
+		$top    = Duo_Repo_Activity::get_flare_top_errors( 5 );
 
 		$type_meta = array(
 			'js_error'      => array( 'label' => 'JS Error',      'color' => '#dc2626', 'bg' => '#fef2f2' ),
@@ -910,7 +910,7 @@ class Duo_Admin {
 			wp_die( 'Unauthorized' );
 		}
 
-		Duo_DB::resolve_flare_event( $event_id );
+		Duo_Repo_Activity::resolve_flare_event( $event_id );
 
 		$redirect = add_query_arg(
 			array( 'duo_msg' => urlencode( 'Event resolved.' ), 'filter' => sanitize_text_field( wp_unslash( $_POST['filter'] ?? 'unresolved' ) ) ),
@@ -930,7 +930,7 @@ class Duo_Admin {
 			wp_die( 'Unauthorized' );
 		}
 
-		$count = Duo_DB::resolve_all_flare_events();
+		$count = Duo_Repo_Activity::resolve_all_flare_events();
 
 		wp_safe_redirect( add_query_arg(
 			array( 'duo_msg' => urlencode( "{$count} events resolved." ), 'filter' => 'resolved' ),
@@ -999,7 +999,7 @@ class Duo_Admin {
 				$u->set_role( 'duo_client' );
 
 				// Create a linked client record so the portal has something to show.
-				$record_id = Duo_DB::create_client( 'Test Client', $client_id, [
+				$record_id = Duo_Repo_Clients::create_client( 'Test Client', $client_id, [
 					'business_name' => 'Test Business',
 					'email'         => $client_email,
 					'status'        => 'active',

@@ -51,9 +51,9 @@ class Duo_Repo_Clients {
 		// Save before subsequent inserts overwrite $wpdb->insert_id.
 		$client_id = (int) $wpdb->insert_id;
 
-		Duo_DB::create_default_checklist( $client_id );
-		Duo_DB::create_onboarding_submission_if_missing( $client_id );
-		Duo_DB::create_default_phases( $client_id );
+		Duo_Repo_Onboarding::create_default_checklist( $client_id );
+		Duo_Repo_Onboarding::create_onboarding_submission_if_missing( $client_id );
+		Duo_Repo_Projects::create_default_phases( $client_id );
 
 		return self::get_client( $client_id );
 	}

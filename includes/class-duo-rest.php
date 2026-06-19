@@ -617,7 +617,7 @@ class Duo_REST {
 	}
 
 	public static function check_agency(): bool {
-		return is_user_logged_in() && Duo_DB::is_agency();
+		return is_user_logged_in() && Duo_Repo_Clients::is_agency();
 	}
 
 	/**
@@ -671,7 +671,7 @@ class Duo_REST {
 		// can redirect them directly to their own overview page.
 		$client_id = null;
 		if ( in_array( 'duo_client', (array) $user->roles, true ) ) {
-			$client    = Duo_DB::get_client_by_user( $user->ID );
+			$client    = Duo_Repo_Clients::get_client_by_user( $user->ID );
 			$client_id = $client ? (int) $client->id : null;
 		}
 
@@ -689,8 +689,8 @@ class Duo_REST {
 	   ══════════════════════════════════════════════════════ */
 
 	public static function get_dashboard_summary(): \WP_REST_Response {
-		$staff_id = Duo_DB::is_staff() ? get_current_user_id() : null;
-		return new \WP_REST_Response( Duo_DB::get_dashboard_summary( $staff_id ) );
+		$staff_id = Duo_Repo_Clients::is_staff() ? get_current_user_id() : null;
+		return new \WP_REST_Response( Duo_Repo_Dashboard::get_dashboard_summary( $staff_id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -701,15 +701,15 @@ class Duo_REST {
 		$user = wp_get_current_user();
 
 		if ( current_user_can( 'manage_options' ) ) {
-			return new \WP_REST_Response( Duo_DB::get_clients_with_completion() );
+			return new \WP_REST_Response( Duo_Repo_Clients::get_clients_with_completion() );
 		}
 
 		if ( in_array( 'duo_staff', (array) $user->roles, true ) ) {
-			return new \WP_REST_Response( Duo_DB::get_clients( null, $user->ID ) );
+			return new \WP_REST_Response( Duo_Repo_Clients::get_clients( null, $user->ID ) );
 		}
 
 		// duo_client: only their own client.
-		return new \WP_REST_Response( Duo_DB::get_clients( $user->ID ) );
+		return new \WP_REST_Response( Duo_Repo_Clients::get_clients( $user->ID ) );
 	}
 
 	public static function create_client( \WP_REST_Request $request ): \WP_REST_Response {
@@ -721,7 +721,7 @@ class Duo_REST {
 		}
 
 		$wp_user_id = isset( $body['wp_user_id'] ) ? (int) $body['wp_user_id'] : null;
-		$client     = Duo_DB::create_client( $name, $wp_user_id ?: null );
+		$client     = Duo_Repo_Clients::create_client( $name, $wp_user_id ?: null );
 
 		if ( ! $client ) {
 			return self::bad_request( 'Failed to create client.' );
@@ -737,30 +737,30 @@ class Duo_REST {
 	public static function get_client_overview( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		$client = Duo_DB::get_client( $client_id );
+		$client = Duo_Repo_Clients::get_client( $client_id );
 		if ( ! $client ) {
 			return self::not_found( 'Client not found.' );
 		}
 
-		$checklist = Duo_DB::get_checklist_items( $client_id );
+		$checklist = Duo_Repo_Onboarding::get_checklist_items( $client_id );
 		$approved  = count( array_filter( $checklist, fn( $i ) => $i->status === 'approved' ) );
 
 		return new \WP_REST_Response( array(
 			'client'             => $client,
-			'milestones'         => Duo_DB::get_milestones( $client_id ),
-			'deliverables'       => Duo_DB::get_deliverables( $client_id ),
-			'messages'           => Duo_DB::get_messages( $client_id, 50 ),
+			'milestones'         => Duo_Repo_Projects::get_milestones( $client_id ),
+			'deliverables'       => Duo_Repo_Deliverables::get_deliverables( $client_id ),
+			'messages'           => Duo_Repo_Messages::get_messages( $client_id, 50 ),
 			'checklist'          => $checklist,
 			'checklist_approved' => $approved,
 			'checklist_total'    => count( $checklist ),
-			'phases'             => Duo_DB::get_phases( $client_id ),
-			'contracts'          => Duo_DB::get_contracts( $client_id ),
-			'activity'           => Duo_DB::get_activity( $client_id, 20 ),
-			'projects'           => Duo_DB::get_projects( $client_id ),
+			'phases'             => Duo_Repo_Projects::get_phases( $client_id ),
+			'contracts'          => Duo_Repo_Contracts::get_contracts( $client_id ),
+			'activity'           => Duo_Repo_Activity::get_activity( $client_id, 20 ),
+			'projects'           => Duo_Repo_Projects::get_projects( $client_id ),
 		) );
 	}
 
@@ -771,18 +771,18 @@ class Duo_REST {
 	public static function get_onboarding( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		$submission = Duo_DB::create_onboarding_submission_if_missing( $client_id );
+		$submission = Duo_Repo_Onboarding::create_onboarding_submission_if_missing( $client_id );
 		return new \WP_REST_Response( $submission );
 	}
 
 	public static function update_onboarding( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -809,10 +809,10 @@ class Duo_REST {
 			}
 		}
 
-		Duo_DB::create_onboarding_submission_if_missing( $client_id );
-		Duo_DB::update_onboarding_submission( $client_id, $fields );
+		Duo_Repo_Onboarding::create_onboarding_submission_if_missing( $client_id );
+		Duo_Repo_Onboarding::update_onboarding_submission( $client_id, $fields );
 
-		return new \WP_REST_Response( Duo_DB::get_onboarding_submission( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_onboarding_submission( $client_id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -822,11 +822,11 @@ class Duo_REST {
 	public static function get_checklist( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_checklist_items( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_checklist_items( $client_id ) );
 	}
 
 	public static function create_checklist_item( \WP_REST_Request $request ): \WP_REST_Response {
@@ -844,7 +844,7 @@ class Duo_REST {
 			return self::bad_request( 'Invalid type. Must be one of: ' . implode( ', ', $valid_types ) );
 		}
 
-		$item = Duo_DB::create_checklist_item( array(
+		$item = Duo_Repo_Onboarding::create_checklist_item( array(
 			'client_id'   => $client_id,
 			'title'       => $title,
 			'description' => isset( $body['description'] ) ? wp_kses_post( $body['description'] ) : null,
@@ -863,7 +863,7 @@ class Duo_REST {
 
 	public static function update_checklist_item( \WP_REST_Request $request ): \WP_REST_Response {
 		$item_id = (int) $request->get_param( 'id' );
-		$item    = Duo_DB::get_checklist_item( $item_id );
+		$item    = Duo_Repo_Onboarding::get_checklist_item( $item_id );
 
 		if ( ! $item ) {
 			return self::not_found( 'Checklist item not found.' );
@@ -879,9 +879,9 @@ class Duo_REST {
 		if ( isset( $body['due_date'] ) )    $fields['due_date']    = sanitize_text_field( $body['due_date'] );
 		if ( isset( $body['sort_order'] ) )  $fields['sort_order']  = (int) $body['sort_order'];
 
-		Duo_DB::update_checklist_item( $item_id, $fields );
+		Duo_Repo_Onboarding::update_checklist_item( $item_id, $fields );
 
-		return new \WP_REST_Response( Duo_DB::get_checklist_item( $item_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_checklist_item( $item_id ) );
 	}
 
 	/**
@@ -890,13 +890,13 @@ class Duo_REST {
 	 */
 	public static function submit_checklist_item( \WP_REST_Request $request ): \WP_REST_Response {
 		$item_id = (int) $request->get_param( 'id' );
-		$item    = Duo_DB::get_checklist_item( $item_id );
+		$item    = Duo_Repo_Onboarding::get_checklist_item( $item_id );
 
 		if ( ! $item ) {
 			return self::not_found( 'Checklist item not found.' );
 		}
 
-		if ( ! Duo_DB::user_can_access_client( (int) $item->client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( (int) $item->client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -904,9 +904,9 @@ class Duo_REST {
 			return self::bad_request( "Cannot submit item with status '{$item->status}'. Must be pending or requested." );
 		}
 
-		Duo_DB::update_checklist_status( $item_id, 'submitted' );
+		Duo_Repo_Onboarding::update_checklist_status( $item_id, 'submitted' );
 
-		return new \WP_REST_Response( Duo_DB::get_checklist_item( $item_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_checklist_item( $item_id ) );
 	}
 
 	/**
@@ -915,7 +915,7 @@ class Duo_REST {
 	 */
 	public static function approve_checklist_item( \WP_REST_Request $request ): \WP_REST_Response {
 		$item_id = (int) $request->get_param( 'id' );
-		$item    = Duo_DB::get_checklist_item( $item_id );
+		$item    = Duo_Repo_Onboarding::get_checklist_item( $item_id );
 
 		if ( ! $item ) {
 			return self::not_found( 'Checklist item not found.' );
@@ -925,10 +925,10 @@ class Duo_REST {
 			return self::bad_request( "Cannot approve item with status '{$item->status}'. Must be submitted." );
 		}
 
-		Duo_DB::update_checklist_status( $item_id, 'approved' );
+		Duo_Repo_Onboarding::update_checklist_status( $item_id, 'approved' );
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			(int) $item->client_id,
 			'checklist_approved',
 			"Checklist item \"{$item->title}\" approved",
@@ -936,7 +936,7 @@ class Duo_REST {
 			$user->display_name
 		);
 
-		return new \WP_REST_Response( Duo_DB::get_checklist_item( $item_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_checklist_item( $item_id ) );
 	}
 
 	/**
@@ -945,7 +945,7 @@ class Duo_REST {
 	 */
 	public static function reject_checklist_item( \WP_REST_Request $request ): \WP_REST_Response {
 		$item_id = (int) $request->get_param( 'id' );
-		$item    = Duo_DB::get_checklist_item( $item_id );
+		$item    = Duo_Repo_Onboarding::get_checklist_item( $item_id );
 
 		if ( ! $item ) {
 			return self::not_found( 'Checklist item not found.' );
@@ -959,13 +959,13 @@ class Duo_REST {
 		$notes = isset( $body['notes'] ) ? sanitize_textarea_field( $body['notes'] ) : '';
 
 		if ( $notes ) {
-			Duo_DB::update_checklist_item( $item_id, array( 'description' => $notes ) );
+			Duo_Repo_Onboarding::update_checklist_item( $item_id, array( 'description' => $notes ) );
 		}
 
-		Duo_DB::update_checklist_status( $item_id, 'requested' );
+		Duo_Repo_Onboarding::update_checklist_status( $item_id, 'requested' );
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			(int) $item->client_id,
 			'checklist_returned',
 			"Checklist item \"{$item->title}\" returned for revision",
@@ -988,7 +988,7 @@ class Duo_REST {
 			)
 		);
 
-		return new \WP_REST_Response( Duo_DB::get_checklist_item( $item_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_checklist_item( $item_id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -1010,7 +1010,7 @@ class Duo_REST {
 			return self::bad_request( 'Invalid status.' );
 		}
 
-		$milestone = Duo_DB::create_milestone( array(
+		$milestone = Duo_Repo_Projects::create_milestone( array(
 			'client_id'      => $client_id,
 			'title'          => $title,
 			'status'         => $status,
@@ -1027,7 +1027,7 @@ class Duo_REST {
 
 	public static function update_milestone( \WP_REST_Request $request ): \WP_REST_Response {
 		$id   = (int) $request->get_param( 'id' );
-		$ms   = Duo_DB::get_milestone( $id );
+		$ms   = Duo_Repo_Projects::get_milestone( $id );
 
 		if ( ! $ms ) {
 			return self::not_found( 'Milestone not found.' );
@@ -1043,12 +1043,12 @@ class Duo_REST {
 			$fields['waiting_reason'] = $body['waiting_reason'] ? sanitize_text_field( $body['waiting_reason'] ) : null;
 		}
 
-		Duo_DB::update_milestone( $id, $fields );
+		Duo_Repo_Projects::update_milestone( $id, $fields );
 
 		// Log status change to activity feed.
 		if ( isset( $fields['status'] ) ) {
 			$user = wp_get_current_user();
-			Duo_DB::log_activity(
+			Duo_Repo_Activity::log_activity(
 				(int) $ms->client_id,
 				'milestone_status',
 				"Milestone \"{$ms->title}\" moved to " . str_replace( '_', ' ', $fields['status'] ),
@@ -1057,18 +1057,18 @@ class Duo_REST {
 			);
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_milestone( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_milestone( $id ) );
 	}
 
 	public static function delete_milestone( \WP_REST_Request $request ): \WP_REST_Response {
 		$id = (int) $request->get_param( 'id' );
-		$ms = Duo_DB::get_milestone( $id );
+		$ms = Duo_Repo_Projects::get_milestone( $id );
 
 		if ( ! $ms ) {
 			return self::not_found( 'Milestone not found.' );
 		}
 
-		Duo_DB::delete_milestone( $id );
+		Duo_Repo_Projects::delete_milestone( $id );
 
 		return new \WP_REST_Response( array( 'deleted' => true ) );
 	}
@@ -1086,7 +1086,7 @@ class Duo_REST {
 			return self::bad_request( 'Title is required.' );
 		}
 
-		$deliverable = Duo_DB::create_deliverable( array(
+		$deliverable = Duo_Repo_Deliverables::create_deliverable( array(
 			'client_id'      => $client_id,
 			'title'          => $title,
 			'revision_limit' => isset( $body['revision_limit'] ) ? (int) $body['revision_limit'] : 2,
@@ -1101,7 +1101,7 @@ class Duo_REST {
 
 	public static function update_deliverable( \WP_REST_Request $request ): \WP_REST_Response {
 		$id  = (int) $request->get_param( 'id' );
-		$del = Duo_DB::get_deliverable( $id );
+		$del = Duo_Repo_Deliverables::get_deliverable( $id );
 
 		if ( ! $del ) {
 			return self::not_found( 'Deliverable not found.' );
@@ -1115,11 +1115,11 @@ class Duo_REST {
 		if ( isset( $body['revision_limit'] ) ) $fields['revision_limit'] = (int) $body['revision_limit'];
 		if ( array_key_exists( 'notes', $body ) )  $fields['notes']          = $body['notes'] ? sanitize_textarea_field( $body['notes'] ) : null;
 
-		Duo_DB::update_deliverable( $id, $fields );
+		Duo_Repo_Deliverables::update_deliverable( $id, $fields );
 
 		// Notify client when agency marks deliverable ready for review.
 		if ( isset( $fields['status'] ) && $fields['status'] === 'in_review' ) {
-			$updated = Duo_DB::get_deliverable( $id );
+			$updated = Duo_Repo_Deliverables::get_deliverable( $id );
 			self::notify_client(
 				(int) $del->client_id,
 				'A deliverable is ready for your review',
@@ -1136,7 +1136,7 @@ class Duo_REST {
 			);
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_deliverable( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Deliverables::get_deliverable( $id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -1145,27 +1145,27 @@ class Duo_REST {
 
 	public static function approve_deliverable( \WP_REST_Request $request ): \WP_REST_Response {
 		$del_id = (int) $request->get_param( 'id' );
-		$del    = Duo_DB::get_deliverable( $del_id );
+		$del    = Duo_Repo_Deliverables::get_deliverable( $del_id );
 
 		if ( ! $del ) {
 			return self::not_found( 'Deliverable not found.' );
 		}
 
-		if ( ! Duo_DB::user_can_access_client( (int) $del->client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( (int) $del->client_id ) ) {
 			return self::forbidden();
 		}
 
-		Duo_DB::update_deliverable_status( $del_id, 'approved' );
+		Duo_Repo_Deliverables::update_deliverable_status( $del_id, 'approved' );
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			(int) $del->client_id,
 			'deliverable_approved',
 			"Deliverable \"{$del->title}\" was approved",
 			$user->ID,
 			$user->display_name
 		);
-		$_client_da = Duo_DB::get_client( (int) $del->client_id );
+		$_client_da = Duo_Repo_Clients::get_client( (int) $del->client_id );
 		self::notify_agency(
 			"Deliverable approved -- {$del->title}",
 			array(
@@ -1181,7 +1181,7 @@ class Duo_REST {
 			)
 		);
 
-		return new \WP_REST_Response( Duo_DB::get_deliverable( $del_id ) );
+		return new \WP_REST_Response( Duo_Repo_Deliverables::get_deliverable( $del_id ) );
 	}
 
 	/**
@@ -1191,39 +1191,39 @@ class Duo_REST {
 	 */
 	public static function request_deliverable_changes( \WP_REST_Request $request ): \WP_REST_Response {
 		$del_id = (int) $request->get_param( 'id' );
-		$del    = Duo_DB::get_deliverable( $del_id );
+		$del    = Duo_Repo_Deliverables::get_deliverable( $del_id );
 
 		if ( ! $del ) {
 			return self::not_found( 'Deliverable not found.' );
 		}
 
-		if ( ! Duo_DB::user_can_access_client( (int) $del->client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( (int) $del->client_id ) ) {
 			return self::forbidden();
 		}
 
 		$params = $request->get_json_params();
 		$notes  = isset( $params['notes'] ) ? sanitize_textarea_field( $params['notes'] ) : null;
 
-		Duo_DB::update_deliverable_status( $del_id, 'changes_requested' );
-		Duo_DB::increment_deliverable_revision( $del_id );
+		Duo_Repo_Deliverables::update_deliverable_status( $del_id, 'changes_requested' );
+		Duo_Repo_Deliverables::increment_deliverable_revision( $del_id );
 		if ( $notes !== null ) {
-			Duo_DB::update_deliverable( $del_id, array( 'notes' => $notes ) );
+			Duo_Repo_Deliverables::update_deliverable( $del_id, array( 'notes' => $notes ) );
 		}
 
-		$updated   = Duo_DB::get_deliverable( $del_id );
+		$updated   = Duo_Repo_Deliverables::get_deliverable( $del_id );
 		$over      = (int) $updated->revision_count >= (int) $updated->revision_limit;
 		$data      = (array) $updated;
 		$data['overLimit'] = $over;
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			(int) $del->client_id,
 			'deliverable_changes',
 			"Changes requested on \"{$del->title}\"",
 			$user->ID,
 			$user->display_name
 		);
-		$_client_cr = Duo_DB::get_client( (int) $del->client_id );
+		$_client_cr = Duo_Repo_Clients::get_client( (int) $del->client_id );
 		self::notify_agency(
 			"Changes requested -- {$del->title}",
 			array(
@@ -1250,17 +1250,17 @@ class Duo_REST {
 	public static function get_analytics( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_analytics_integration( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Integrations::get_analytics_integration( $client_id ) );
 	}
 
 	public static function update_analytics( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -1277,7 +1277,7 @@ class Duo_REST {
 			}
 		}
 
-		$result = Duo_DB::upsert_analytics_integration( $client_id, $fields );
+		$result = Duo_Repo_Integrations::upsert_analytics_integration( $client_id, $fields );
 		return new \WP_REST_Response( $result );
 	}
 
@@ -1288,20 +1288,20 @@ class Duo_REST {
 	public static function get_files( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
 		$context        = sanitize_text_field( $request->get_param( 'context' ) ?? '' );
 		$deliverable_id = (int) ( $request->get_param( 'deliverable_id' ) ?? 0 );
 
-		return new \WP_REST_Response( Duo_DB::get_files( $client_id, $context ?: null, $deliverable_id ?: null ) );
+		return new \WP_REST_Response( Duo_Repo_Files::get_files( $client_id, $context ?: null, $deliverable_id ?: null ) );
 	}
 
 	public static function upload_file( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -1324,7 +1324,7 @@ class Duo_REST {
 		$deliverable_id = (int) ( $request->get_param( 'deliverable_id' ) ?? 0 );
 		$user           = wp_get_current_user();
 
-		$file = Duo_DB::create_file( array(
+		$file = Duo_Repo_Files::create_file( array(
 			'client_id'        => $client_id,
 			'deliverable_id'   => $deliverable_id ?: null,
 			'context'          => $context,
@@ -1341,7 +1341,7 @@ class Duo_REST {
 		}
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			$client_id,
 			'file_uploaded',
 			"{$user->display_name} uploaded \"{$file->original_name}\"",
@@ -1371,7 +1371,7 @@ class Duo_REST {
 
 	public static function delete_file( \WP_REST_Request $request ): \WP_REST_Response {
 		$file_id = (int) $request->get_param( 'id' );
-		$file    = Duo_DB::get_file( $file_id );
+		$file    = Duo_Repo_Files::get_file( $file_id );
 
 		if ( ! $file ) {
 			return self::not_found( 'File not found.' );
@@ -1388,7 +1388,7 @@ class Duo_REST {
 			wp_delete_file( $full_path );
 		}
 
-		Duo_DB::delete_file( $file_id );
+		Duo_Repo_Files::delete_file( $file_id );
 
 		return new \WP_REST_Response( array( 'deleted' => true ) );
 	}
@@ -1400,11 +1400,11 @@ class Duo_REST {
 	public static function get_reports( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_reports( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Reports::get_reports( $client_id ) );
 	}
 
 	public static function create_report( \WP_REST_Request $request ): \WP_REST_Response {
@@ -1422,7 +1422,7 @@ class Duo_REST {
 			return self::bad_request( 'Invalid frequency.' );
 		}
 
-		$report = Duo_DB::create_report( array(
+		$report = Duo_Repo_Reports::create_report( array(
 			'client_id'      => $client_id,
 			'title'          => $title,
 			'frequency'      => $frequency,
@@ -1440,7 +1440,7 @@ class Duo_REST {
 
 	public static function update_report( \WP_REST_Request $request ): \WP_REST_Response {
 		$id     = (int) $request->get_param( 'id' );
-		$report = Duo_DB::get_report( $id );
+		$report = Duo_Repo_Reports::get_report( $id );
 
 		if ( ! $report ) {
 			return self::not_found( 'Report not found.' );
@@ -1455,27 +1455,27 @@ class Duo_REST {
 		if ( isset( $body['next_due_date'] ) )  $fields['next_due_date']  = sanitize_text_field( $body['next_due_date'] );
 		if ( isset( $body['notes'] ) )          $fields['notes']          = sanitize_textarea_field( $body['notes'] );
 
-		Duo_DB::update_report( $id, $fields );
+		Duo_Repo_Reports::update_report( $id, $fields );
 
-		return new \WP_REST_Response( Duo_DB::get_report( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Reports::get_report( $id ) );
 	}
 
 	public static function delete_report( \WP_REST_Request $request ): \WP_REST_Response {
 		$id     = (int) $request->get_param( 'id' );
-		$report = Duo_DB::get_report( $id );
+		$report = Duo_Repo_Reports::get_report( $id );
 
 		if ( ! $report ) {
 			return self::not_found( 'Report not found.' );
 		}
 
-		Duo_DB::delete_report( $id );
+		Duo_Repo_Reports::delete_report( $id );
 
 		return new \WP_REST_Response( array( 'deleted' => true ) );
 	}
 
 	public static function mark_report_sent( \WP_REST_Request $request ): \WP_REST_Response {
 		$id     = (int) $request->get_param( 'id' );
-		$report = Duo_DB::get_report( $id );
+		$report = Duo_Repo_Reports::get_report( $id );
 
 		if ( ! $report ) {
 			return self::not_found( 'Report not found.' );
@@ -1484,12 +1484,12 @@ class Duo_REST {
 		$today    = current_time( 'Y-m-d' );
 		$next_due = self::calculate_next_due( $report->frequency, $today );
 
-		Duo_DB::update_report( $id, array(
+		Duo_Repo_Reports::update_report( $id, array(
 			'last_sent_date' => $today,
 			'next_due_date'  => $next_due,
 		) );
 
-		return new \WP_REST_Response( Duo_DB::get_report( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Reports::get_report( $id ) );
 	}
 
 	private static function calculate_next_due( string $frequency, string $from_date ): string {
@@ -1509,7 +1509,7 @@ class Duo_REST {
 	public static function update_billing( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -1528,9 +1528,9 @@ class Duo_REST {
 		if ( isset( $body['next_billing_date'] ) ) $fields['next_billing_date'] = sanitize_text_field( $body['next_billing_date'] );
 		if ( isset( $body['quickbooks_url'] ) )    $fields['quickbooks_url']    = esc_url_raw( $body['quickbooks_url'] );
 
-		Duo_DB::update_client_billing( $client_id, $fields );
+		Duo_Repo_Clients::update_client_billing( $client_id, $fields );
 
-		return new \WP_REST_Response( Duo_DB::get_client( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Clients::get_client( $client_id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -1539,7 +1539,7 @@ class Duo_REST {
 
 	public static function invite_client( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
-		$client    = Duo_DB::get_client( $client_id );
+		$client    = Duo_Repo_Clients::get_client( $client_id );
 
 		if ( ! $client ) {
 			return self::not_found( 'Client not found.' );
@@ -1626,7 +1626,7 @@ class Duo_REST {
 		if ( username_exists( $username ) )      return self::bad_request( 'That username is already taken. Please choose another.' );
 
 		// Create client record with all fields.
-		$client = Duo_DB::create_client( $name, null, array(
+		$client = Duo_Repo_Clients::create_client( $name, null, array(
 			'business_name' => $business_name,
 			'email'         => $email,
 			'phone'         => $phone,
@@ -1728,11 +1728,11 @@ class Duo_REST {
 	public static function get_contracts( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_contracts( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Contracts::get_contracts( $client_id ) );
 	}
 
 	public static function create_contract( \WP_REST_Request $request ): \WP_REST_Response {
@@ -1750,7 +1750,7 @@ class Duo_REST {
 			return self::bad_request( 'Invalid status.' );
 		}
 
-		$contract = Duo_DB::create_contract( array(
+		$contract = Duo_Repo_Contracts::create_contract( array(
 			'client_id'   => $client_id,
 			'title'       => $title,
 			'status'      => $status,
@@ -1768,7 +1768,7 @@ class Duo_REST {
 
 	public static function update_contract( \WP_REST_Request $request ): \WP_REST_Response {
 		$id       = (int) $request->get_param( 'id' );
-		$contract = Duo_DB::get_contract( $id );
+		$contract = Duo_Repo_Contracts::get_contract( $id );
 
 		if ( ! $contract ) {
 			return self::not_found( 'Contract not found.' );
@@ -1783,20 +1783,20 @@ class Duo_REST {
 		if ( isset( $body['file_url'] ) )    $fields['file_url']    = esc_url_raw( $body['file_url'] );
 		if ( isset( $body['notes'] ) )       $fields['notes']       = sanitize_textarea_field( $body['notes'] );
 
-		Duo_DB::update_contract( $id, $fields );
+		Duo_Repo_Contracts::update_contract( $id, $fields );
 
-		return new \WP_REST_Response( Duo_DB::get_contract( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Contracts::get_contract( $id ) );
 	}
 
 	public static function delete_contract( \WP_REST_Request $request ): \WP_REST_Response {
 		$id       = (int) $request->get_param( 'id' );
-		$contract = Duo_DB::get_contract( $id );
+		$contract = Duo_Repo_Contracts::get_contract( $id );
 
 		if ( ! $contract ) {
 			return self::not_found( 'Contract not found.' );
 		}
 
-		Duo_DB::delete_contract( $id );
+		Duo_Repo_Contracts::delete_contract( $id );
 
 		return new \WP_REST_Response( array( 'deleted' => true ) );
 	}
@@ -1808,11 +1808,11 @@ class Duo_REST {
 	public static function get_phases( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_phases( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_phases( $client_id ) );
 	}
 
 	public static function create_phase( \WP_REST_Request $request ): \WP_REST_Response {
@@ -1830,7 +1830,7 @@ class Duo_REST {
 			return self::bad_request( 'Invalid status.' );
 		}
 
-		$phase = Duo_DB::create_phase( array(
+		$phase = Duo_Repo_Projects::create_phase( array(
 			'client_id'   => $client_id,
 			'name'        => $name,
 			'status'      => $status,
@@ -1849,7 +1849,7 @@ class Duo_REST {
 
 	public static function update_phase( \WP_REST_Request $request ): \WP_REST_Response {
 		$id    = (int) $request->get_param( 'id' );
-		$phase = Duo_DB::get_phase( $id );
+		$phase = Duo_Repo_Projects::get_phase( $id );
 
 		if ( ! $phase ) {
 			return self::not_found( 'Phase not found.' );
@@ -1865,20 +1865,20 @@ class Duo_REST {
 		if ( isset( $body['end_date'] ) )   $fields['end_date']   = sanitize_text_field( $body['end_date'] );
 		if ( isset( $body['notes'] ) )      $fields['notes']      = sanitize_textarea_field( $body['notes'] );
 
-		Duo_DB::update_phase( $id, $fields );
+		Duo_Repo_Projects::update_phase( $id, $fields );
 
-		return new \WP_REST_Response( Duo_DB::get_phase( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_phase( $id ) );
 	}
 
 	public static function delete_phase( \WP_REST_Request $request ): \WP_REST_Response {
 		$id    = (int) $request->get_param( 'id' );
-		$phase = Duo_DB::get_phase( $id );
+		$phase = Duo_Repo_Projects::get_phase( $id );
 
 		if ( ! $phase ) {
 			return self::not_found( 'Phase not found.' );
 		}
 
-		Duo_DB::delete_phase( $id );
+		Duo_Repo_Projects::delete_phase( $id );
 
 		return new \WP_REST_Response( array( 'deleted' => true ) );
 	}
@@ -1890,11 +1890,11 @@ class Duo_REST {
 	public static function send_message( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		$client = Duo_DB::get_client( $client_id );
+		$client = Duo_Repo_Clients::get_client( $client_id );
 		if ( ! $client ) {
 			return self::not_found( 'Client not found.' );
 		}
@@ -1908,15 +1908,15 @@ class Duo_REST {
 
 		$user        = wp_get_current_user();
 		$author_type = in_array( 'duo_client', (array) $user->roles, true ) ? 'client' : 'agency';
-		$thread_id   = Duo_DB::ensure_thread( $client_id );
+		$thread_id   = Duo_Repo_Messages::ensure_thread( $client_id );
 
-		$message = Duo_DB::create_message( $thread_id, $author_type, $user->display_name, $body );
+		$message = Duo_Repo_Messages::create_message( $thread_id, $author_type, $user->display_name, $body );
 
 		if ( ! $message ) {
 			return self::bad_request( 'Failed to create message.' );
 		}
 
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			$client_id,
 			'message_sent',
 			"{$user->display_name} sent a message",
@@ -1967,17 +1967,17 @@ class Duo_REST {
 	   ══════════════════════════════════════════════════════ */
 
 	public static function get_staff_users(): \WP_REST_Response {
-		return new \WP_REST_Response( Duo_DB::get_staff_users() );
+		return new \WP_REST_Response( Duo_Repo_Clients::get_staff_users() );
 	}
 
 	public static function get_client_staff( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_staff_for_client( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Clients::get_staff_for_client( $client_id ) );
 	}
 
 	public static function add_staff( \WP_REST_Request $request ): \WP_REST_Response {
@@ -1994,19 +1994,19 @@ class Duo_REST {
 			return self::bad_request( 'User is not a staff member.' );
 		}
 
-		$ok = Duo_DB::add_staff_assignment( $client_id, $user_id );
+		$ok = Duo_Repo_Clients::add_staff_assignment( $client_id, $user_id );
 		if ( ! $ok ) {
 			return self::bad_request( 'Failed to assign staff.' );
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_staff_for_client( $client_id ), 201 );
+		return new \WP_REST_Response( Duo_Repo_Clients::get_staff_for_client( $client_id ), 201 );
 	}
 
 	public static function remove_staff( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 		$user_id   = (int) $request->get_param( 'user_id' );
 
-		Duo_DB::remove_staff_assignment( $client_id, $user_id );
+		Duo_Repo_Clients::remove_staff_assignment( $client_id, $user_id );
 
 		return new \WP_REST_Response( array( 'removed' => true ) );
 	}
@@ -2035,7 +2035,7 @@ class Duo_REST {
 	 * @param string $plain_text    Plain-text fallback body.
 	 */
 	private static function notify_client( int $client_id, string $subject, array $template_opts, string $plain_text = '' ): void {
-		$client = Duo_DB::get_client( $client_id );
+		$client = Duo_Repo_Clients::get_client( $client_id );
 		if ( ! $client || empty( $client->wp_user_id ) ) return;
 
 		$user = get_userdata( (int) $client->wp_user_id );
@@ -2076,16 +2076,16 @@ class Duo_REST {
 
 	public static function update_notifications( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
-		$client    = Duo_DB::get_client( $client_id );
+		$client    = Duo_Repo_Clients::get_client( $client_id );
 		if ( ! $client ) return self::not_found();
 
-		Duo_DB::update_client_notifications( $client_id, array(
+		Duo_Repo_Clients::update_client_notifications( $client_id, array(
 			'notify_overdue' => $request->get_param( 'notify_overdue' ),
 			'notify_waiting' => $request->get_param( 'notify_waiting' ),
 			'notify_reports' => $request->get_param( 'notify_reports' ),
 		) );
 
-		return new \WP_REST_Response( Duo_DB::get_client( $client_id ), 200 );
+		return new \WP_REST_Response( Duo_Repo_Clients::get_client( $client_id ), 200 );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -2105,16 +2105,16 @@ class Duo_REST {
 		$clients  = Duo_DB::table( 'clients' );
 
 		// Scope: clients the user can see.
-		if ( Duo_DB::is_agency() ) {
+		if ( Duo_Repo_Clients::is_agency() ) {
 			$join  = "INNER JOIN {$threads} t ON t.id = m.thread_id INNER JOIN {$clients} c ON c.id = t.client_id";
 			$where = '';
-		} elseif ( Duo_DB::is_staff() ) {
+		} elseif ( Duo_Repo_Clients::is_staff() ) {
 			$sa    = Duo_DB::table( 'staff_assignments' );
 			$join  = "INNER JOIN {$threads} t ON t.id = m.thread_id INNER JOIN {$clients} c ON c.id = t.client_id INNER JOIN {$sa} sa ON sa.client_id = c.id";
 			$where = $wpdb->prepare( " AND sa.staff_user_id = %d", $user_id );
 		} else {
 			// Client user -- only their thread.
-			$client = Duo_DB::get_client_by_user( $user_id );
+			$client = Duo_Repo_Clients::get_client_by_user( $user_id );
 			if ( ! $client ) {
 				return new \WP_REST_Response( array( 'count' => 0 ), 200 );
 			}
@@ -2123,7 +2123,7 @@ class Duo_REST {
 		}
 
 		// Don't count the user's own messages.
-		$author_exclude = Duo_DB::is_agency() || Duo_DB::is_staff() ? 'agency' : 'client';
+		$author_exclude = Duo_Repo_Clients::is_agency() || Duo_Repo_Clients::is_staff() ? 'agency' : 'client';
 
 		if ( $last_read ) {
 			$count = (int) $wpdb->get_var( $wpdb->prepare(
@@ -2201,7 +2201,7 @@ class Duo_REST {
 	public static function flare_list( \WP_REST_Request $request ): \WP_REST_Response {
 		$resolved = $request->get_param( 'resolved' );
 		$filter   = $resolved ? 'resolved' : 'unresolved';
-		$events   = Duo_DB::get_flare_events( $filter, 200 );
+		$events   = Duo_Repo_Activity::get_flare_events( $filter, 200 );
 		return new \WP_REST_Response( $events, 200 );
 	}
 
@@ -2210,13 +2210,13 @@ class Duo_REST {
 	 */
 	public static function flare_resolve( \WP_REST_Request $request ): \WP_REST_Response {
 		$id    = (int) $request->get_param( 'id' );
-		$event = Duo_DB::get_flare_event( $id );
+		$event = Duo_Repo_Activity::get_flare_event( $id );
 
 		if ( ! $event ) {
 			return new \WP_REST_Response( array( 'error' => 'Not found' ), 404 );
 		}
 
-		Duo_DB::resolve_flare_event( $id );
+		Duo_Repo_Activity::resolve_flare_event( $id );
 		return new \WP_REST_Response( array( 'resolved' => true ), 200 );
 	}
 	/* ══════════════════════════════════════════════════════
@@ -2226,12 +2226,12 @@ class Duo_REST {
 	public static function get_activity( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
 		$limit = min( (int) ( $request->get_param( 'limit' ) ?: 40 ), 100 );
-		return new \WP_REST_Response( Duo_DB::get_activity( $client_id, $limit ) );
+		return new \WP_REST_Response( Duo_Repo_Activity::get_activity( $client_id, $limit ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -2241,11 +2241,11 @@ class Duo_REST {
 	public static function get_invoices( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_invoices( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Invoices::get_invoices( $client_id ) );
 	}
 
 	public static function create_invoice( \WP_REST_Request $request ): \WP_REST_Response {
@@ -2263,7 +2263,7 @@ class Duo_REST {
 			return self::bad_request( 'Invalid status.' );
 		}
 
-		$invoice = Duo_DB::create_invoice( $client_id, array(
+		$invoice = Duo_Repo_Invoices::create_invoice( $client_id, array(
 			'title'      => $title,
 			'status'     => $status,
 			'amount'     => isset( $body['amount'] ) ? (float) $body['amount'] : 0,
@@ -2277,20 +2277,20 @@ class Duo_REST {
 		}
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity( $client_id, 'invoice_created', "Invoice \"{$title}\" created", $user->ID, $user->display_name );
+		Duo_Repo_Activity::log_activity( $client_id, 'invoice_created', "Invoice \"{$title}\" created", $user->ID, $user->display_name );
 
 		return new \WP_REST_Response( $invoice, 201 );
 	}
 
 	public static function get_invoice( \WP_REST_Request $request ): \WP_REST_Response {
 		$id      = (int) $request->get_param( 'id' );
-		$invoice = Duo_DB::get_invoice( $id );
+		$invoice = Duo_Repo_Invoices::get_invoice( $id );
 
 		if ( ! $invoice ) {
 			return self::not_found( 'Invoice not found.' );
 		}
 
-		if ( ! Duo_DB::user_can_access_client( (int) $invoice->client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( (int) $invoice->client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -2299,7 +2299,7 @@ class Duo_REST {
 
 	public static function update_invoice( \WP_REST_Request $request ): \WP_REST_Response {
 		$id      = (int) $request->get_param( 'id' );
-		$invoice = Duo_DB::get_invoice( $id );
+		$invoice = Duo_Repo_Invoices::get_invoice( $id );
 
 		if ( ! $invoice ) {
 			return self::not_found( 'Invoice not found.' );
@@ -2314,7 +2314,7 @@ class Duo_REST {
 		if ( isset( $body['due_date'] ) ) $fields['due_date'] = sanitize_text_field( $body['due_date'] );
 		if ( isset( $body['notes'] ) )    $fields['notes']    = sanitize_textarea_field( $body['notes'] );
 
-		Duo_DB::update_invoice( $id, $fields );
+		Duo_Repo_Invoices::update_invoice( $id, $fields );
 
 		if ( isset( $fields['status'] ) && $fields['status'] === 'sent' ) {
 			self::notify_client(
@@ -2324,18 +2324,18 @@ class Duo_REST {
 			);
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_invoice( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Invoices::get_invoice( $id ) );
 	}
 
 	public static function delete_invoice( \WP_REST_Request $request ): \WP_REST_Response {
 		$id      = (int) $request->get_param( 'id' );
-		$invoice = Duo_DB::get_invoice( $id );
+		$invoice = Duo_Repo_Invoices::get_invoice( $id );
 
 		if ( ! $invoice ) {
 			return self::not_found( 'Invoice not found.' );
 		}
 
-		Duo_DB::delete_invoice( $id );
+		Duo_Repo_Invoices::delete_invoice( $id );
 
 		return new \WP_REST_Response( array( 'deleted' => true ) );
 	}
@@ -2355,7 +2355,7 @@ class Duo_REST {
 			return self::bad_request( 'token, name, and valid email are required.' );
 		}
 
-		$contract = Duo_DB::get_contract_by_token( $token );
+		$contract = Duo_Repo_Contracts::get_contract_by_token( $token );
 		if ( ! $contract || (int) $contract->id !== $id ) {
 			return self::bad_request( 'Invalid or expired signing token.' );
 		}
@@ -2364,7 +2364,7 @@ class Duo_REST {
 			return self::bad_request( 'Contract is already signed.' );
 		}
 
-		$ok = Duo_DB::sign_contract( $id, $name, $email );
+		$ok = Duo_Repo_Contracts::sign_contract( $id, $name, $email );
 		if ( ! $ok ) {
 			return self::bad_request( 'Failed to sign contract.' );
 		}
@@ -2386,7 +2386,7 @@ class Duo_REST {
 			)
 		);
 
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			(int) $contract->client_id,
 			'contract_signed',
 			"Contract \"{$contract->title}\" signed by {$name}",
@@ -2394,7 +2394,7 @@ class Duo_REST {
 			$name
 		);
 
-		return new \WP_REST_Response( Duo_DB::get_contract( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Contracts::get_contract( $id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -2411,7 +2411,7 @@ class Duo_REST {
 		}
 
 		Duo_DB::reorder_items( 'duo_milestones', $ordered_ids );
-		return new \WP_REST_Response( Duo_DB::get_milestones( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_milestones( $client_id ) );
 	}
 
 	public static function reorder_phases( \WP_REST_Request $request ): \WP_REST_Response {
@@ -2424,7 +2424,7 @@ class Duo_REST {
 		}
 
 		Duo_DB::reorder_items( 'duo_phases', $ordered_ids );
-		return new \WP_REST_Response( Duo_DB::get_phases( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_phases( $client_id ) );
 	}
 
 	public static function reorder_checklist( \WP_REST_Request $request ): \WP_REST_Response {
@@ -2437,7 +2437,7 @@ class Duo_REST {
 		}
 
 		Duo_DB::reorder_items( 'duo_checklist_items', $ordered_ids );
-		return new \WP_REST_Response( Duo_DB::get_checklist_items( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Onboarding::get_checklist_items( $client_id ) );
 	}
 
 	/* ══════════════════════════════════════════════════════
@@ -2447,11 +2447,11 @@ class Duo_REST {
 	public static function get_projects( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_projects( $client_id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_projects( $client_id ) );
 	}
 
 	public static function create_project( \WP_REST_Request $request ): \WP_REST_Response {
@@ -2463,7 +2463,7 @@ class Duo_REST {
 			return self::bad_request( 'Title is required.' );
 		}
 
-		$project = Duo_DB::create_project( $client_id, $title );
+		$project = Duo_Repo_Projects::create_project( $client_id, $title );
 		if ( ! $project ) {
 			return self::bad_request( 'Failed to create project.' );
 		}
@@ -2473,13 +2473,13 @@ class Duo_REST {
 
 	public static function get_project( \WP_REST_Request $request ): \WP_REST_Response {
 		$id      = (int) $request->get_param( 'id' );
-		$project = Duo_DB::get_project( $id );
+		$project = Duo_Repo_Projects::get_project( $id );
 
 		if ( ! $project ) {
 			return self::not_found( 'Project not found.' );
 		}
 
-		if ( ! Duo_DB::user_can_access_client( (int) $project->client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( (int) $project->client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -2488,7 +2488,7 @@ class Duo_REST {
 
 	public static function update_project( \WP_REST_Request $request ): \WP_REST_Response {
 		$id      = (int) $request->get_param( 'id' );
-		$project = Duo_DB::get_project( $id );
+		$project = Duo_Repo_Projects::get_project( $id );
 
 		if ( ! $project ) {
 			return self::not_found( 'Project not found.' );
@@ -2506,12 +2506,12 @@ class Duo_REST {
 			$wpdb->update( $wpdb->prefix . 'duo_projects', $fields, array( 'id' => $id ) );
 		}
 
-		return new \WP_REST_Response( Duo_DB::get_project( $id ) );
+		return new \WP_REST_Response( Duo_Repo_Projects::get_project( $id ) );
 	}
 
 	public static function delete_project( \WP_REST_Request $request ): \WP_REST_Response {
 		$id      = (int) $request->get_param( 'id' );
-		$project = Duo_DB::get_project( $id );
+		$project = Duo_Repo_Projects::get_project( $id );
 
 		if ( ! $project ) {
 			return self::not_found( 'Project not found.' );
@@ -2541,7 +2541,7 @@ class Duo_REST {
 	 */
 	public static function qb_sync_client( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
-		$client    = Duo_DB::get_client( $client_id );
+		$client    = Duo_Repo_Clients::get_client( $client_id );
 
 		if ( ! $client ) return self::not_found( 'Client not found.' );
 
@@ -2562,10 +2562,10 @@ class Duo_REST {
 	 */
 	public static function qb_get_invoices( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
-		$client    = Duo_DB::get_client( $client_id );
+		$client    = Duo_Repo_Clients::get_client( $client_id );
 
 		if ( ! $client ) return self::not_found( 'Client not found.' );
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) return self::forbidden();
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) return self::forbidden();
 
 		if ( ! Duo_QuickBooks::is_connected() ) {
 			return new \WP_REST_Response( array( 'connected' => false, 'invoices' => array() ) );
@@ -2586,7 +2586,7 @@ class Duo_REST {
 	 */
 	public static function qb_create_invoice( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id  = (int) $request->get_param( 'id' );
-		$client     = Duo_DB::get_client( $client_id );
+		$client     = Duo_Repo_Clients::get_client( $client_id );
 
 		if ( ! $client ) return self::not_found( 'Client not found.' );
 		if ( ! Duo_QuickBooks::is_connected() ) {
@@ -2612,7 +2612,7 @@ class Duo_REST {
 		}
 
 		$user = wp_get_current_user();
-		Duo_DB::log_activity( $client_id, 'invoice_created', "QB Invoice #{$invoice['DocNumber']} created", $user->ID, $user->display_name );
+		Duo_Repo_Activity::log_activity( $client_id, 'invoice_created', "QB Invoice #{$invoice['DocNumber']} created", $user->ID, $user->display_name );
 
 		return new \WP_REST_Response( $invoice, 201 );
 	}
@@ -2622,10 +2622,10 @@ class Duo_REST {
 	 */
 	public static function qb_get_payments( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
-		$client    = Duo_DB::get_client( $client_id );
+		$client    = Duo_Repo_Clients::get_client( $client_id );
 
 		if ( ! $client ) return self::not_found( 'Client not found.' );
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) return self::forbidden();
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) return self::forbidden();
 		if ( ! Duo_QuickBooks::is_connected() ) {
 			return new \WP_REST_Response( array( 'connected' => false, 'payments' => array() ) );
 		}
@@ -2676,7 +2676,7 @@ class Duo_REST {
 	public static function save_design_feedback( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 
@@ -2701,7 +2701,7 @@ class Duo_REST {
 			'submitted_at' => current_time( 'mysql' ),
 		) );
 
-		Duo_DB::log_activity(
+		Duo_Repo_Activity::log_activity(
 			$client_id,
 			'design_feedback',
 			"{$user->display_name} submitted layout preference: {$layout}",
@@ -2718,7 +2718,7 @@ class Duo_REST {
 	public static function get_design_feedback( \WP_REST_Request $request ): \WP_REST_Response {
 		$client_id = (int) $request->get_param( 'id' );
 
-		if ( ! Duo_DB::user_can_access_client( $client_id ) ) {
+		if ( ! Duo_Repo_Clients::user_can_access_client( $client_id ) ) {
 			return self::forbidden();
 		}
 

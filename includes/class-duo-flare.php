@@ -92,7 +92,7 @@ class Duo_Flare {
 			$data['user_name'] = $user->display_name;
 		}
 
-		$event_id = Duo_DB::create_flare_event( $type, $message, $data );
+		$event_id = Duo_Repo_Activity::create_flare_event( $type, $message, $data );
 
 		self::maybe_email_admin( $type, $message, $data );
 

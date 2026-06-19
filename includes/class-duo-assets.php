@@ -73,7 +73,7 @@ class Duo_Assets {
 		if ( is_user_logged_in() ) {
 			$current_user = wp_get_current_user();
 			if ( in_array( 'duo_client', (array) $current_user->roles, true ) ) {
-				$client    = Duo_DB::get_client_by_user( $current_user->ID );
+				$client    = Duo_Repo_Clients::get_client_by_user( $current_user->ID );
 				$client_id = $client ? (int) $client->id : null;
 			}
 		}
@@ -86,7 +86,7 @@ class Duo_Assets {
 			'loginUrl'     => home_url( '/' . DUO_PORTAL_SLUG . '/login' ),
 			'logoutUrl'    => wp_logout_url( home_url( '/' . DUO_PORTAL_SLUG ) ),
 			'isAgency'     => current_user_can( 'manage_options' ),
-			'isStaff'      => Duo_DB::is_staff(),
+			'isStaff'      => Duo_Repo_Clients::is_staff(),
 			'clientId'     => $client_id,
 			// White-label
 			'agencyName'   => get_option( 'duo_agency_name', get_bloginfo( 'name' ) ),

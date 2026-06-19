@@ -170,7 +170,7 @@ class Duo_Automations {
 	/* ── Report due reminders ──────────────────────── */
 
 	private static function remind_reports_due(): void {
-		$due = Duo_DB::get_all_reports_due( 2, null, true ); // true = only notify_reports=1
+		$due = Duo_Repo_Reports::get_all_reports_due( 2, null, true ); // true = only notify_reports=1
 
 		if ( empty( $due ) ) return;
 

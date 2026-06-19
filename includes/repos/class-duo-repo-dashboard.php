@@ -83,7 +83,7 @@ class Duo_Repo_Dashboard {
 			)
 		);
 
-		$reports_due = Duo_DB::get_all_reports_due( 7, $staff_user_id );
+		$reports_due = Duo_Repo_Reports::get_all_reports_due( 7, $staff_user_id );
 
 		return array(
 			'needs_action'     => array_merge(
