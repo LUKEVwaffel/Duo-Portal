@@ -24,7 +24,7 @@ class Duo_DB {
 	/* ── Activation: create tables ─────────────────────── */
 
 	/** Increment whenever the schema changes. */
-	const DB_VERSION = 7;
+	const DB_VERSION = 8;
 
 	public static function activate(): void {
 		self::create_tables();
@@ -72,6 +72,7 @@ class Duo_DB {
 		$invoices       = self::table( 'invoices' );
 		$invoice_items  = self::table( 'invoice_items' );
 		$projects       = self::table( 'projects' );
+		$agency_settings = self::table( 'agency_settings' );
 
 		$sql = "
 CREATE TABLE {$clients} (
@@ -345,6 +346,15 @@ CREATE TABLE {$invoice_items} (
   unit_price decimal(10,2) NOT NULL DEFAULT 0.00,
   PRIMARY KEY  (id),
   KEY invoice_id (invoice_id)
+) {$charset};
+
+CREATE TABLE {$agency_settings} (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  setting_key varchar(100) NOT NULL,
+  setting_value longtext DEFAULT NULL,
+  updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY  (id),
+  UNIQUE KEY setting_key (setting_key)
 ) {$charset};
 ";
 

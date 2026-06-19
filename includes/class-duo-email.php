@@ -2,7 +2,13 @@
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Duo_Email -- transactional email via SendGrid with professional HTML templates.
+ * Duo_Email -- provider-agnostic transactional email with professional HTML templates.
+ *
+ * Routes every send through a configured Duo_Email_Provider (SendGrid, Resend,
+ * Mailgun, Postmark, or SMTP/wp_mail). Provider + credentials are read from the
+ * duo_agency_settings table, falling back to legacy WP options so existing
+ * installs keep working without a data migration. API keys / SMTP passwords are
+ * stored AES-256-CBC encrypted at rest (Duo_Crypto), keyed off the WP salts.
  *
  * Usage:
  *   Duo_Email::send( $to, $subject, $plain_text );          // plain-text (rare)
@@ -17,27 +23,21 @@ class Duo_Email {
 
 	public static function send( string $to, string $subject, string $body_text ): bool {
 		if ( ! is_email( $to ) ) return false;
-		$api_key = get_option( 'duo_sendgrid_api_key', '' );
-		if ( $api_key ) return self::via_sendgrid( $to, $subject, $body_text, null, $api_key );
-		return self::via_wp_mail( $to, $subject, $body_text );
+		return self::get_provider()->send( $to, $subject, null, $body_text );
 	}
 
 	public static function send_html( string $to, string $subject, string $html, string $text_fallback = '' ): bool {
 		if ( ! is_email( $to ) ) return false;
-		$plain   = $text_fallback ?: wp_strip_all_tags( $html );
-		$api_key = get_option( 'duo_sendgrid_api_key', '' );
-		if ( $api_key ) return self::via_sendgrid( $to, $subject, $plain, $html, $api_key );
-		add_filter( 'wp_mail_content_type', fn() => 'text/html' );
-		$result = self::via_wp_mail( $to, $subject, $html );
-		remove_all_filters( 'wp_mail_content_type' );
-		return $result;
+		$plain = $text_fallback ?: wp_strip_all_tags( $html );
+		return self::get_provider()->send( $to, $subject, $html, $plain );
 	}
 
 	public static function test( string $to ): bool {
-		$agency = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
-		$html   = self::build( array(
+		$agency   = self::get_setting( 'email_from_name', get_option( 'duo_agency_name', get_bloginfo( 'name' ) ) );
+		$provider = self::get_setting( 'email_provider', 'sendgrid' );
+		$html     = self::build( array(
 			'heading'    => 'Email delivery confirmed',
-			'intro'      => 'Your Duo Client Portal is correctly configured to send email via SendGrid.',
+			'intro'      => 'Your Duo Client Portal is correctly configured to send email via ' . ucfirst( $provider ) . '.',
 			'body_lines' => array(
 				'If you received this message, transactional emails -- including deliverable notifications, contract signing confirmations, and client messages -- are working as expected.',
 			),
@@ -48,7 +48,112 @@ class Duo_Email {
 	}
 
 	public static function is_configured(): bool {
-		return ! empty( get_option( 'duo_sendgrid_api_key', '' ) );
+		$provider = self::get_setting( 'email_provider', 'sendgrid' );
+		if ( $provider === 'smtp' ) {
+			return ! empty( self::get_setting( 'smtp_host', '' ) );
+		}
+		return ! empty( self::get_api_key() );
+	}
+
+	/* ── Provider selection + settings ──────────────── */
+
+	/**
+	 * Build the active provider from agency settings. Defaults to SendGrid when
+	 * configured, else falls back to wp_mail so a send never silently no-ops.
+	 */
+	public static function get_provider(): Duo_Email_Provider {
+		$name = strtolower( self::get_setting( 'email_provider', 'sendgrid' ) );
+
+		switch ( $name ) {
+			case 'resend':
+				$key = self::get_api_key();
+				if ( $key ) return new Duo_Email_Resend( $key );
+				break;
+			case 'mailgun':
+				$key    = self::get_api_key();
+				$domain = self::get_setting( 'mailgun_domain', '' );
+				if ( $key && $domain ) return new Duo_Email_Mailgun( $key, $domain );
+				break;
+			case 'postmark':
+				$key = self::get_api_key();
+				if ( $key ) return new Duo_Email_Postmark( $key );
+				break;
+			case 'smtp':
+				if ( self::get_setting( 'smtp_host', '' ) ) return new Duo_Email_SMTP();
+				break;
+			case 'sendgrid':
+			default:
+				$key = self::get_api_key();
+				if ( $key ) return new Duo_Email_SendGrid( $key );
+				break;
+		}
+
+		// No credentials for the chosen provider -- fall back to wp_mail.
+		return new Duo_Email_SMTP();
+	}
+
+	/**
+	 * Read a setting from duo_agency_settings, falling back to a legacy WP option.
+	 *
+	 * @param string $key     Setting key (email_provider, email_from_name, ...).
+	 * @param string $default Default when neither the row nor the legacy option is set.
+	 */
+	public static function get_setting( string $key, string $default = '' ): string {
+		global $wpdb;
+		$table = Duo_DB::table( 'agency_settings' );
+		$val   = $wpdb->get_var( $wpdb->prepare( "SELECT setting_value FROM {$table} WHERE setting_key = %s", $key ) );
+		if ( $val !== null && $val !== '' ) {
+			return (string) $val;
+		}
+
+		// Legacy WP-option fallbacks so existing installs keep working.
+		$legacy = array(
+			'email_provider'     => '',
+			'email_from_address' => get_option( 'duo_from_email', get_option( 'admin_email' ) ),
+			'email_from_name'    => get_option( 'duo_agency_name', get_bloginfo( 'name' ) ),
+		);
+		if ( isset( $legacy[ $key ] ) && $legacy[ $key ] !== '' ) {
+			return (string) $legacy[ $key ];
+		}
+		return $default;
+	}
+
+	/** Persist a setting to duo_agency_settings (upsert). */
+	public static function set_setting( string $key, string $value ): void {
+		global $wpdb;
+		$table = Duo_DB::table( 'agency_settings' );
+		$wpdb->query( $wpdb->prepare(
+			"INSERT INTO {$table} (setting_key, setting_value, updated_at) VALUES (%s, %s, NOW())
+			 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()",
+			$key,
+			$value
+		) );
+	}
+
+	/**
+	 * Resolve the active provider's API key. Prefers the encrypted agency setting,
+	 * then the legacy plaintext SendGrid option.
+	 */
+	public static function get_api_key(): string {
+		$enc = self::get_setting( 'email_api_key_enc', '' );
+		if ( $enc ) {
+			$dec = Duo_Crypto::decrypt( $enc );
+			if ( $dec !== '' ) return $dec;
+		}
+		return (string) get_option( 'duo_sendgrid_api_key', '' );
+	}
+
+	/** Store an API key encrypted at rest. */
+	public static function set_api_key( string $plain ): void {
+		self::set_setting( 'email_api_key_enc', Duo_Crypto::encrypt( $plain ) );
+	}
+
+	/** From-address + name read once for all providers. */
+	public static function from(): array {
+		return array(
+			'email' => self::get_setting( 'email_from_address', get_option( 'admin_email' ) ),
+			'name'  => self::get_setting( 'email_from_name', get_bloginfo( 'name' ) ),
+		);
 	}
 
 	/* ── HTML template builder ──────────────────────── */
@@ -240,11 +345,28 @@ class Duo_Email {
 </html>';
 	}
 
-	/* ── Drivers ────────────────────────────────────── */
+}
 
-	private static function via_sendgrid( string $to, string $subject, string $text, ?string $html, string $api_key ): bool {
-		$agency     = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
-		$from_email = get_option( 'duo_from_email', get_option( 'admin_email' ) );
+/* ══════════════════════════════════════════════════════
+   Email provider adapter pattern
+   ══════════════════════════════════════════════════════ */
+
+interface Duo_Email_Provider {
+	/**
+	 * Send one message. $html null = plain-text only.
+	 *
+	 * @return bool True on accepted-for-delivery.
+	 */
+	public function send( string $to, string $subject, ?string $html, string $text ): bool;
+}
+
+/** SendGrid v3 mail/send. Wraps the original Duo_Email SendGrid logic. */
+class Duo_Email_SendGrid implements Duo_Email_Provider {
+	private string $api_key;
+	public function __construct( string $api_key ) { $this->api_key = $api_key; }
+
+	public function send( string $to, string $subject, ?string $html, string $text ): bool {
+		$from = Duo_Email::from();
 
 		$content = array( array( 'type' => 'text/plain', 'value' => $text ) );
 		if ( $html ) {
@@ -253,7 +375,7 @@ class Duo_Email {
 
 		$payload = array(
 			'personalizations' => array( array( 'to' => array( array( 'email' => $to ) ) ) ),
-			'from'    => array( 'email' => $from_email, 'name' => $agency ),
+			'from'    => array( 'email' => $from['email'], 'name' => $from['name'] ),
 			'subject' => $subject,
 			'content' => $content,
 		);
@@ -261,33 +383,215 @@ class Duo_Email {
 		$response = wp_remote_post( 'https://api.sendgrid.com/v3/mail/send', array(
 			'timeout' => 15,
 			'headers' => array(
-				'Authorization' => 'Bearer ' . $api_key,
+				'Authorization' => 'Bearer ' . $this->api_key,
 				'Content-Type'  => 'application/json',
 			),
 			'body' => wp_json_encode( $payload ),
 		) );
 
-		if ( is_wp_error( $response ) ) {
-			Duo_Flare::log( 'email_error', 'SendGrid send failed: ' . $response->get_error_message(), array( 'to' => $to ) );
-			return false;
-		}
+		return Duo_Email_Http::ok( $response, 'SendGrid', $to );
+	}
+}
 
-		$code = (int) wp_remote_retrieve_response_code( $response );
-		if ( $code < 200 || $code >= 300 ) {
-			Duo_Flare::log( 'email_error', "SendGrid HTTP {$code}", array( 'to' => $to, 'response' => wp_remote_retrieve_body( $response ) ) );
-			return false;
-		}
+/** Resend API (https://resend.com/docs/api-reference/emails/send-email). */
+class Duo_Email_Resend implements Duo_Email_Provider {
+	private string $api_key;
+	public function __construct( string $api_key ) { $this->api_key = $api_key; }
 
-		return true;
+	public function send( string $to, string $subject, ?string $html, string $text ): bool {
+		$from    = Duo_Email::from();
+		$payload = array(
+			'from'    => $from['name'] . ' <' . $from['email'] . '>',
+			'to'      => array( $to ),
+			'subject' => $subject,
+			'text'    => $text,
+		);
+		if ( $html ) $payload['html'] = $html;
+
+		$response = wp_remote_post( 'https://api.resend.com/emails', array(
+			'timeout' => 15,
+			'headers' => array(
+				'Authorization' => 'Bearer ' . $this->api_key,
+				'Content-Type'  => 'application/json',
+			),
+			'body' => wp_json_encode( $payload ),
+		) );
+
+		return Duo_Email_Http::ok( $response, 'Resend', $to );
+	}
+}
+
+/** Mailgun messages API (HTTP form, domain-scoped). */
+class Duo_Email_Mailgun implements Duo_Email_Provider {
+	private string $api_key;
+	private string $domain;
+	public function __construct( string $api_key, string $domain ) {
+		$this->api_key = $api_key;
+		$this->domain  = $domain;
 	}
 
-	private static function via_wp_mail( string $to, string $subject, string $body ): bool {
-		$agency     = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
-		$from_email = get_option( 'duo_from_email', get_option( 'admin_email' ) );
-		$headers    = array(
-			'Content-Type: text/plain; charset=UTF-8',
-			"Reply-To: {$agency} <{$from_email}>",
+	public function send( string $to, string $subject, ?string $html, string $text ): bool {
+		$from = Duo_Email::from();
+		$body = array(
+			'from'    => $from['name'] . ' <' . $from['email'] . '>',
+			'to'      => $to,
+			'subject' => $subject,
+			'text'    => $text,
 		);
-		return (bool) wp_mail( $to, $subject, $body, $headers );
+		if ( $html ) $body['html'] = $html;
+
+		$response = wp_remote_post( 'https://api.mailgun.net/v3/' . rawurlencode( $this->domain ) . '/messages', array(
+			'timeout' => 15,
+			'headers' => array(
+				'Authorization' => 'Basic ' . base64_encode( 'api:' . $this->api_key ),
+			),
+			'body' => $body,
+		) );
+
+		return Duo_Email_Http::ok( $response, 'Mailgun', $to );
+	}
+}
+
+/** Postmark email API (X-Postmark-Server-Token). */
+class Duo_Email_Postmark implements Duo_Email_Provider {
+	private string $api_key;
+	public function __construct( string $api_key ) { $this->api_key = $api_key; }
+
+	public function send( string $to, string $subject, ?string $html, string $text ): bool {
+		$from    = Duo_Email::from();
+		$payload = array(
+			'From'          => $from['name'] . ' <' . $from['email'] . '>',
+			'To'            => $to,
+			'Subject'       => $subject,
+			'TextBody'      => $text,
+			'MessageStream' => 'outbound',
+		);
+		if ( $html ) $payload['HtmlBody'] = $html;
+
+		$response = wp_remote_post( 'https://api.postmarkapp.com/email', array(
+			'timeout' => 15,
+			'headers' => array(
+				'Accept'                  => 'application/json',
+				'Content-Type'            => 'application/json',
+				'X-Postmark-Server-Token' => $this->api_key,
+			),
+			'body' => wp_json_encode( $payload ),
+		) );
+
+		return Duo_Email_Http::ok( $response, 'Postmark', $to );
+	}
+}
+
+/**
+ * SMTP / wp_mail fallback. Routes through wp_mail; when SMTP settings are
+ * present it wires PHPMailer to the configured host via phpmailer_init.
+ */
+class Duo_Email_SMTP implements Duo_Email_Provider {
+
+	public function send( string $to, string $subject, ?string $html, string $text ): bool {
+		$from = Duo_Email::from();
+		$host = Duo_Email::get_setting( 'smtp_host', '' );
+
+		$configure = function ( $phpmailer ) use ( $host ) {
+			$phpmailer->isSMTP();
+			$phpmailer->Host       = $host;
+			$phpmailer->Port       = (int) ( Duo_Email::get_setting( 'smtp_port', '587' ) );
+			$user                  = Duo_Email::get_setting( 'smtp_user', '' );
+			$pass_enc              = Duo_Email::get_setting( 'smtp_pass_enc', '' );
+			if ( $user ) {
+				$phpmailer->SMTPAuth = true;
+				$phpmailer->Username = $user;
+				$phpmailer->Password = $pass_enc ? Duo_Crypto::decrypt( $pass_enc ) : '';
+			}
+			$phpmailer->SMTPSecure = (int) $phpmailer->Port === 465 ? 'ssl' : 'tls';
+		};
+
+		$reply = function ( $h ) use ( $from ) {
+			$h[] = "Reply-To: {$from['name']} <{$from['email']}>";
+			return $h;
+		};
+
+		if ( $host ) add_action( 'phpmailer_init', $configure );
+		add_filter( 'wp_mail', $reply );
+
+		if ( $html ) {
+			$ct = fn() => 'text/html';
+			add_filter( 'wp_mail_content_type', $ct );
+			$body = $html;
+		} else {
+			$body = $text;
+		}
+
+		$result = (bool) wp_mail( $to, $subject, $body );
+
+		if ( $html ) remove_filter( 'wp_mail_content_type', $ct );
+		remove_filter( 'wp_mail', $reply );
+		if ( $host ) remove_action( 'phpmailer_init', $configure );
+
+		if ( ! $result ) {
+			Duo_Flare::log( 'email_error', 'wp_mail/SMTP send failed', array( 'to' => $to ) );
+		}
+		return $result;
+	}
+}
+
+/** Shared HTTP-response check + error logging for API providers. */
+class Duo_Email_Http {
+	public static function ok( $response, string $provider, string $to ): bool {
+		if ( is_wp_error( $response ) ) {
+			Duo_Flare::log( 'email_error', "{$provider} send failed: " . $response->get_error_message(), array( 'to' => $to ) );
+			return false;
+		}
+		$code = (int) wp_remote_retrieve_response_code( $response );
+		if ( $code < 200 || $code >= 300 ) {
+			Duo_Flare::log( 'email_error', "{$provider} HTTP {$code}", array( 'to' => $to, 'response' => wp_remote_retrieve_body( $response ) ) );
+			return false;
+		}
+		return true;
+	}
+}
+
+/**
+ * Duo_Crypto -- AES-256-CBC encryption for credentials at rest.
+ *
+ * Key derived from the WP auth salts so no extra secret needs managing. Output
+ * is base64( iv . ciphertext ) so it is safe to store in a text column.
+ */
+class Duo_Crypto {
+
+	private const CIPHER = 'aes-256-cbc';
+
+	private static function key(): string {
+		$material = ( defined( 'AUTH_KEY' ) ? AUTH_KEY : '' )
+			. ( defined( 'SECURE_AUTH_KEY' ) ? SECURE_AUTH_KEY : '' )
+			. ( defined( 'AUTH_SALT' ) ? AUTH_SALT : '' );
+		if ( $material === '' ) {
+			$material = (string) get_option( 'duo_crypto_fallback_key' );
+			if ( $material === '' ) {
+				$material = wp_generate_password( 64, true, true );
+				update_option( 'duo_crypto_fallback_key', $material, false );
+			}
+		}
+		return hash( 'sha256', $material, true ); // 32 raw bytes for AES-256.
+	}
+
+	public static function encrypt( string $plain ): string {
+		if ( $plain === '' ) return '';
+		$iv  = random_bytes( openssl_cipher_iv_length( self::CIPHER ) );
+		$ct  = openssl_encrypt( $plain, self::CIPHER, self::key(), OPENSSL_RAW_DATA, $iv );
+		if ( $ct === false ) return '';
+		return base64_encode( $iv . $ct );
+	}
+
+	public static function decrypt( string $stored ): string {
+		if ( $stored === '' ) return '';
+		$raw = base64_decode( $stored, true );
+		if ( $raw === false ) return '';
+		$ivlen = openssl_cipher_iv_length( self::CIPHER );
+		if ( strlen( $raw ) <= $ivlen ) return '';
+		$iv  = substr( $raw, 0, $ivlen );
+		$ct  = substr( $raw, $ivlen );
+		$out = openssl_decrypt( $ct, self::CIPHER, self::key(), OPENSSL_RAW_DATA, $iv );
+		return $out === false ? '' : $out;
 	}
 }
