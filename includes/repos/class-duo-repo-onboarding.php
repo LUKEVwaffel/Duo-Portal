@@ -69,6 +69,37 @@ class Duo_Repo_Onboarding {
 		);
 	}
 
+	/** Stamp nudge_last_sent = NOW() for the cooldown window. */
+	public static function touch_checklist_nudge( int $item_id ): bool {
+		global $wpdb;
+		return (bool) $wpdb->update(
+			Duo_DB::table( 'checklist_items' ),
+			array( 'nudge_last_sent' => current_time( 'mysql' ) ),
+			array( 'id' => $item_id ),
+			array( '%s' ),
+			array( '%d' )
+		);
+	}
+
+	/**
+	 * Checklist items still awaiting the client (status 'pending' or 'submitted')
+	 * whose last nudge is older than the cooldown window, or never nudged.
+	 *
+	 * @param int $cooldown_days Minimum days between nudges for the same item.
+	 */
+	public static function get_stale_for_nudge( int $cooldown_days ): array {
+		global $wpdb;
+		$table = Duo_DB::table( 'checklist_items' );
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$table}
+				 WHERE status IN ( 'pending', 'submitted' )
+				   AND ( nudge_last_sent IS NULL OR DATEDIFF( NOW(), nudge_last_sent ) >= %d )",
+				$cooldown_days
+			)
+		);
+	}
+
 	public static function update_checklist_item( int $item_id, array $fields ): bool {
 		global $wpdb;
 		$allowed = array( 'title', 'description', 'type', 'required', 'due_date', 'sort_order' );

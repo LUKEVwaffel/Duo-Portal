@@ -81,4 +81,35 @@ class Duo_Repo_Deliverables {
 			$wpdb->prepare( "UPDATE {$table} SET revision_count = revision_count + 1 WHERE id = %d", $id )
 		);
 	}
+
+	/** Stamp nudge_last_sent = NOW() for the cooldown window. */
+	public static function touch_deliverable_nudge( int $id ): bool {
+		global $wpdb;
+		return (bool) $wpdb->update(
+			Duo_DB::table( 'deliverables' ),
+			array( 'nudge_last_sent' => current_time( 'mysql' ) ),
+			array( 'id' => $id ),
+			array( '%s' ),
+			array( '%d' )
+		);
+	}
+
+	/**
+	 * Deliverables awaiting client action (status 'submitted') whose last nudge is
+	 * older than the cooldown window, or never nudged.
+	 *
+	 * @param int $cooldown_days Minimum days between nudges for the same item.
+	 */
+	public static function get_stale_for_nudge( int $cooldown_days ): array {
+		global $wpdb;
+		$table = Duo_DB::table( 'deliverables' );
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$table}
+				 WHERE status = 'submitted'
+				   AND ( nudge_last_sent IS NULL OR DATEDIFF( NOW(), nudge_last_sent ) >= %d )",
+				$cooldown_days
+			)
+		);
+	}
 }

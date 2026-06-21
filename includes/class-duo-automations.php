@@ -13,6 +13,9 @@ class Duo_Automations {
 
 	const HOOK_DAILY = 'duo_daily_automations';
 
+	/** Min days a checklist/deliverable item must wait before a (re)nudge fires. */
+	const NUDGE_DAYS = 3;
+
 	/* ── Bootstrap ─────────────────────────────────── */
 
 	public static function init(): void {
@@ -36,6 +39,73 @@ class Duo_Automations {
 		self::remind_waiting_on_client();
 		self::remind_overdue_milestones();
 		self::remind_reports_due();
+		self::nudge_stale_client_items();
+	}
+
+	/* ── Stale-item client nudges ──────────────────────── */
+
+	/**
+	 * Email each client a reminder about checklist items + deliverables that have
+	 * been awaiting their action longer than NUDGE_DAYS. Per-item nudge_last_sent
+	 * enforces the cooldown so the same stale item is not nudged daily. Logs each
+	 * nudge to activity with kind 'system'.
+	 */
+	private static function nudge_stale_client_items(): void {
+		$checklist    = Duo_Repo_Onboarding::get_stale_for_nudge( self::NUDGE_DAYS );
+		$deliverables = Duo_Repo_Deliverables::get_stale_for_nudge( self::NUDGE_DAYS );
+
+		// Group stale items per client.
+		$by_client = array();
+		foreach ( $checklist as $row ) {
+			$by_client[ (int) $row->client_id ]['checklist'][] = $row;
+		}
+		foreach ( $deliverables as $row ) {
+			$by_client[ (int) $row->client_id ]['deliverables'][] = $row;
+		}
+		if ( empty( $by_client ) ) return;
+
+		$portal_url = home_url( '/' . DUO_PORTAL_SLUG );
+
+		foreach ( $by_client as $client_id => $groups ) {
+			$client = Duo_Repo_Clients::get_client( $client_id );
+			if ( ! $client || empty( $client->wp_user_id ) ) continue;
+			$user = get_userdata( (int) $client->wp_user_id );
+			if ( ! $user || empty( $user->user_email ) ) continue;
+
+			$details = array();
+			foreach ( $groups['checklist'] ?? array() as $r ) {
+				$details[] = array( 'label' => 'Checklist', 'value' => $r->title );
+			}
+			foreach ( $groups['deliverables'] ?? array() as $r ) {
+				$details[] = array( 'label' => 'Deliverable', 'value' => $r->title );
+			}
+
+			$count  = count( $details );
+			$first  = explode( ' ', trim( $user->display_name ) )[0];
+			$agency = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
+
+			$html = Duo_Email::build( array(
+				'recipient' => $first,
+				'heading'   => 'A friendly reminder',
+				'intro'     => 'The following ' . $count . ' item' . ( $count !== 1 ? 's are' : ' is' ) . ' awaiting your attention in the client portal. When you have a moment, please log in to keep your project moving.',
+				'details'   => $details,
+				'cta_label' => 'Open Portal',
+				'cta_url'   => $portal_url,
+			) );
+
+			$sent = Duo_Email::send_html( $user->user_email, "{$agency}: You have " . $count . ' item' . ( $count !== 1 ? 's' : '' ) . ' awaiting your attention', $html );
+			if ( ! $sent ) continue;
+
+			// Stamp + log only on successful send so a failure retries next run.
+			foreach ( $groups['checklist'] ?? array() as $r ) {
+				Duo_Repo_Onboarding::touch_checklist_nudge( (int) $r->id );
+				Duo_Repo_Activity::log_activity( $client_id, 'system', "Nudge sent to client for checklist \"{$r->title}\"" );
+			}
+			foreach ( $groups['deliverables'] ?? array() as $r ) {
+				Duo_Repo_Deliverables::touch_deliverable_nudge( (int) $r->id );
+				Duo_Repo_Activity::log_activity( $client_id, 'system', "Nudge sent to client for deliverable \"{$r->title}\"" );
+			}
+		}
 	}
 
 	/* ── Waiting-on-client reminders ───────────────── */

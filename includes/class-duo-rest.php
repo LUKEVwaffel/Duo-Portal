@@ -175,6 +175,14 @@ class Duo_REST {
 			'args'                => $id_arg,
 		) );
 
+		// ── Manual nudge (agency -> client contact) ───────
+		register_rest_route( self::API_NAMESPACE, '/clients/(?P<id>\d+)/nudge', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'send_nudge' ),
+			'permission_callback' => array( __CLASS__, 'check_agency' ),
+			'args'                => $id_arg,
+		) );
+
 		// ── Client invite ────────────────────────────────
 		register_rest_route( self::API_NAMESPACE, '/clients/(?P<id>\d+)/invite', array(
 			'methods'             => 'POST',
@@ -1241,6 +1249,77 @@ class Duo_REST {
 		);
 
 		return new \WP_REST_Response( $data );
+	}
+
+	/**
+	 * POST /clients/{id}/nudge -- agency only.
+	 * Immediately emails the client contact a reminder for a stale checklist item
+	 * or deliverable, then stamps nudge_last_sent so the cron cooldown applies.
+	 *
+	 * Body: { type: 'checklist'|'deliverable', item_id: int, message?: string }
+	 */
+	public static function send_nudge( \WP_REST_Request $request ): \WP_REST_Response {
+		$client_id = (int) $request->get_param( 'id' );
+		$client    = Duo_Repo_Clients::get_client( $client_id );
+		if ( ! $client ) {
+			return self::not_found( 'Client not found.' );
+		}
+
+		$body    = $request->get_json_params();
+		$type    = isset( $body['type'] ) ? sanitize_key( $body['type'] ) : '';
+		$item_id = isset( $body['item_id'] ) ? (int) $body['item_id'] : 0;
+		$message = isset( $body['message'] ) ? sanitize_textarea_field( $body['message'] ) : '';
+
+		if ( ! in_array( $type, array( 'checklist', 'deliverable' ), true ) || $item_id <= 0 ) {
+			return self::bad_request( "Provide type ('checklist' or 'deliverable') and a valid item_id." );
+		}
+
+		// Resolve the item + verify it belongs to this client.
+		if ( $type === 'checklist' ) {
+			$item = Duo_Repo_Onboarding::get_checklist_item( $item_id );
+			$title = $item->title ?? '';
+		} else {
+			$item = Duo_Repo_Deliverables::get_deliverable( $item_id );
+			$title = $item->title ?? '';
+		}
+		if ( ! $item || (int) $item->client_id !== $client_id ) {
+			return self::not_found( ucfirst( $type ) . ' not found for this client.' );
+		}
+
+		$intro = $message
+			?: 'This is a friendly reminder that the following item is awaiting your attention in the client portal.';
+
+		self::notify_client(
+			$client_id,
+			'A reminder is awaiting your attention',
+			array(
+				'heading'   => 'A quick reminder',
+				'intro'     => $intro,
+				'details'   => array(
+					array( 'label' => ucfirst( $type ), 'value' => $title ),
+				),
+				'cta_label' => 'Open Portal',
+				'cta_url'   => self::portal_url(),
+			)
+		);
+
+		// Stamp nudge_last_sent so the daily cron respects the cooldown window.
+		if ( $type === 'checklist' ) {
+			Duo_Repo_Onboarding::touch_checklist_nudge( $item_id );
+		} else {
+			Duo_Repo_Deliverables::touch_deliverable_nudge( $item_id );
+		}
+
+		$user = wp_get_current_user();
+		Duo_Repo_Activity::log_activity(
+			$client_id,
+			'system',
+			"Nudge sent to client for {$type} \"{$title}\"",
+			$user->ID,
+			$user->display_name
+		);
+
+		return new \WP_REST_Response( array( 'sent' => true ) );
 	}
 
 	/* ══════════════════════════════════════════════════════

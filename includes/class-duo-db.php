@@ -24,7 +24,7 @@ class Duo_DB {
 	/* ── Activation: create tables ─────────────────────── */
 
 	/** Increment whenever the schema changes. */
-	const DB_VERSION = 8;
+	const DB_VERSION = 9;
 
 	public static function activate(): void {
 		self::create_tables();
@@ -47,7 +47,28 @@ class Duo_DB {
 			if ( empty( get_option( 'duo_sendgrid_api_key', '' ) ) && defined( 'DUO_SENDGRID_KEY' ) && DUO_SENDGRID_KEY ) {
 				update_option( 'duo_sendgrid_api_key', DUO_SENDGRID_KEY );
 			}
+
+			self::backfill_nudge_timestamps();
 		}
+	}
+
+	/**
+	 * One-time backfill: stamp nudge_last_sent = NOW() on all pre-existing
+	 * checklist + deliverable rows so the first nudge cron after deploy does not
+	 * blast every already-stale item at once. Rows created after this point keep
+	 * the NULL default and follow normal nudge timing. Idempotent: only touches
+	 * rows where the column is still NULL.
+	 */
+	private static function backfill_nudge_timestamps(): void {
+		if ( get_option( 'duo_nudge_backfilled', '' ) ) {
+			return;
+		}
+		global $wpdb;
+		foreach ( array( 'checklist_items', 'deliverables' ) as $name ) {
+			$table = self::table( $name );
+			$wpdb->query( "UPDATE {$table} SET nudge_last_sent = NOW() WHERE nudge_last_sent IS NULL" );
+		}
+		update_option( 'duo_nudge_backfilled', '1', false );
 	}
 
 	public static function create_tables(): void {
@@ -122,6 +143,7 @@ CREATE TABLE {$deliverables} (
   notes text DEFAULT NULL,
   preview_url varchar(1000) DEFAULT NULL,
   sort_order int NOT NULL DEFAULT 0,
+  nudge_last_sent datetime DEFAULT NULL,
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   KEY client_id (client_id)
@@ -156,6 +178,7 @@ CREATE TABLE {$checklist} (
   required tinyint(1) NOT NULL DEFAULT 1,
   due_date date DEFAULT NULL,
   sort_order int NOT NULL DEFAULT 0,
+  nudge_last_sent datetime DEFAULT NULL,
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   KEY client_id (client_id),
