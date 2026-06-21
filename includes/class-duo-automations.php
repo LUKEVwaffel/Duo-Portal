@@ -16,6 +16,9 @@ class Duo_Automations {
 	/** Min days a checklist/deliverable item must wait before a (re)nudge fires. */
 	const NUDGE_DAYS = 3;
 
+	/** Days past an invoice due date before the account is flagged for pause. */
+	const INVOICE_PAUSE_DAYS = 7;
+
 	/* ── Bootstrap ─────────────────────────────────── */
 
 	public static function init(): void {
@@ -40,6 +43,63 @@ class Duo_Automations {
 		self::remind_overdue_milestones();
 		self::remind_reports_due();
 		self::nudge_stale_client_items();
+		self::flag_overdue_invoices();
+	}
+
+	/* ── Invoice pause flagging ─────────────────────────── */
+
+	/**
+	 * Flag clients whose invoices are more than INVOICE_PAUSE_DAYS past due and
+	 * email the agency admin an internal heads-up (not the client). Sets the
+	 * client's billing_status to 'action_needed' and logs activity. Each invoice
+	 * is flagged once (pause_flagged_at) so the agency is not re-alerted daily.
+	 *
+	 * Note: actual client access revocation is a V1.5 feature (requires portal
+	 * gating) -- this step only raises the internal flag + heads-up.
+	 */
+	private static function flag_overdue_invoices(): void {
+		$invoices = Duo_Repo_Invoices::get_overdue_for_pause( self::INVOICE_PAUSE_DAYS );
+		if ( empty( $invoices ) ) return;
+
+		$agency = get_option( 'duo_agency_name', get_bloginfo( 'name' ) );
+
+		foreach ( $invoices as $inv ) {
+			$client = Duo_Repo_Clients::get_client( (int) $inv->client_id );
+			if ( ! $client ) continue;
+
+			// Raise the internal billing flag (idempotent if already set).
+			if ( $client->billing_status !== 'action_needed' ) {
+				Duo_Repo_Clients::update_client_billing( (int) $inv->client_id, array( 'billing_status' => 'action_needed' ) );
+			}
+
+			Duo_Repo_Activity::log_activity(
+				(int) $inv->client_id,
+				'system',
+				"Invoice \"{$inv->title}\" is over " . self::INVOICE_PAUSE_DAYS . ' days past due -- account flagged for action'
+			);
+
+			// Internal heads-up to the agency admin -- never the client.
+			$days = (int) ( ( strtotime( 'today' ) - strtotime( $inv->due_date ) ) / DAY_IN_SECONDS );
+			Duo_Email::send_html(
+				get_option( 'duo_from_email', get_option( 'admin_email' ) ),
+				"{$agency}: Overdue invoice needs attention -- {$client->name}",
+				Duo_Email::build( array(
+					'heading'   => 'An invoice is significantly overdue',
+					'intro'     => 'The following invoice is more than ' . self::INVOICE_PAUSE_DAYS . ' days past due. The client account has been flagged as action-needed. Review before pausing access.',
+					'details'   => array(
+						array( 'label' => 'Client',   'value' => $client->name ),
+						array( 'label' => 'Invoice',  'value' => $inv->title ),
+						array( 'label' => 'Amount',   'value' => '$' . number_format( (float) $inv->amount, 2 ) ),
+						array( 'label' => 'Due date', 'value' => $inv->due_date ),
+						array( 'label' => 'Days overdue', 'value' => (string) $days ),
+					),
+					'cta_label' => 'Open Admin',
+					'cta_url'   => admin_url( 'admin.php?page=duo-portal' ),
+				) )
+			);
+
+			Duo_Repo_Invoices::flag_paused( (int) $inv->id );
+		}
 	}
 
 	/* ── Stale-item client nudges ──────────────────────── */

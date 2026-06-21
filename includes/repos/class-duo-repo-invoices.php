@@ -72,4 +72,35 @@ class Duo_Repo_Invoices {
 		$wpdb->delete( Duo_DB::table( 'invoice_items' ), array( 'invoice_id' => $id ) );
 		$wpdb->delete( Duo_DB::table( 'invoices' ), array( 'id' => $id ) );
 	}
+
+	/**
+	 * Unpaid invoices ('overdue' or 'sent') whose due_date is more than
+	 * $threshold_days in the past and have not yet been pause-flagged.
+	 */
+	public static function get_overdue_for_pause( int $threshold_days ): array {
+		global $wpdb;
+		$table = Duo_DB::table( 'invoices' );
+		return $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT * FROM {$table}
+				 WHERE status IN ( 'overdue', 'sent' )
+				   AND due_date IS NOT NULL
+				   AND DATEDIFF( CURDATE(), due_date ) >= %d
+				   AND pause_flagged_at IS NULL",
+				$threshold_days
+			)
+		);
+	}
+
+	/** Mark an invoice as pause-flagged so it is not re-alerted. */
+	public static function flag_paused( int $id ): bool {
+		global $wpdb;
+		return (bool) $wpdb->update(
+			Duo_DB::table( 'invoices' ),
+			array( 'pause_flagged_at' => current_time( 'mysql' ) ),
+			array( 'id' => $id ),
+			array( '%s' ),
+			array( '%d' )
+		);
+	}
 }

@@ -24,7 +24,7 @@ class Duo_DB {
 	/* ── Activation: create tables ─────────────────────── */
 
 	/** Increment whenever the schema changes. */
-	const DB_VERSION = 10;
+	const DB_VERSION = 11;
 
 	public static function activate(): void {
 		self::create_tables();
@@ -358,6 +358,7 @@ CREATE TABLE {$invoices} (
   due_date date DEFAULT NULL,
   status varchar(20) NOT NULL DEFAULT 'draft',
   notes text DEFAULT NULL,
+  pause_flagged_at datetime DEFAULT NULL,
   created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   KEY client_id (client_id)
