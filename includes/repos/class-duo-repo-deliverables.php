@@ -47,7 +47,7 @@ class Duo_Repo_Deliverables {
 
 	public static function update_deliverable( int $id, array $fields ): bool {
 		global $wpdb;
-		$allowed = array( 'title', 'status', 'revision_limit', 'notes' );
+		$allowed = array( 'title', 'status', 'revision_limit', 'notes', 'scope_status' );
 		$update  = array();
 		$formats = array();
 

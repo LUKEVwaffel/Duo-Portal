@@ -1231,6 +1231,55 @@ class Duo_REST {
 			$user->ID,
 			$user->display_name
 		);
+
+		// Revision limit crossed -- flag out-of-scope + raise a change order once.
+		$out_of_scope = false;
+		if ( $over ) {
+			$out_of_scope = true;
+
+			if ( $updated->scope_status !== 'out-of-scope' ) {
+				Duo_Repo_Deliverables::update_deliverable( $del_id, array( 'scope_status' => 'out-of-scope' ) );
+			}
+			$data['scope_status'] = 'out-of-scope'; // keep response in sync with the flip
+
+			// Idempotent: one change order per deliverable.
+			if ( ! Duo_Repo_ChangeOrders::exists_for_deliverable( $del_id ) ) {
+				Duo_Repo_ChangeOrders::create( array(
+					'client_id'      => (int) $del->client_id,
+					'deliverable_id' => $del_id,
+					'project_id'     => isset( $del->project_id ) ? (int) $del->project_id : null,
+					'title'          => 'Change order -- ' . $del->title,
+					'description'    => 'Revision ' . $updated->revision_count . ' exceeds the included limit of ' . $updated->revision_limit . '. Further changes to this deliverable are out of scope and billable.',
+					'revision_count' => (int) $updated->revision_count,
+					'status'         => 'pending',
+				) );
+
+				Duo_Repo_Activity::log_activity(
+					(int) $del->client_id,
+					'change_order',
+					"Change order raised for \"{$del->title}\" (revision {$updated->revision_count} of {$updated->revision_limit})",
+					$user->ID,
+					$user->display_name
+				);
+
+				// Notify the client that further changes are now billable.
+				self::notify_client(
+					(int) $del->client_id,
+					'A change order is required',
+					array(
+						'heading'   => 'This request is now out of scope',
+						'intro'     => 'You have reached the ' . (int) $updated->revision_limit . ' included revisions for this deliverable. We are happy to make further changes under a change order so the additional work is tracked and quoted clearly.',
+						'details'   => array(
+							array( 'label' => 'Deliverable', 'value' => $del->title ),
+							array( 'label' => 'Revisions used', 'value' => $updated->revision_count . ' of ' . $updated->revision_limit ),
+						),
+						'cta_label' => 'Open Portal',
+						'cta_url'   => self::portal_url(),
+					)
+				);
+			}
+		}
+		$data['out_of_scope'] = $out_of_scope;
 		$_client_cr = Duo_Repo_Clients::get_client( (int) $del->client_id );
 		self::notify_agency(
 			"Changes requested -- {$del->title}",

@@ -24,7 +24,7 @@ class Duo_DB {
 	/* ── Activation: create tables ─────────────────────── */
 
 	/** Increment whenever the schema changes. */
-	const DB_VERSION = 9;
+	const DB_VERSION = 10;
 
 	public static function activate(): void {
 		self::create_tables();
@@ -94,6 +94,7 @@ class Duo_DB {
 		$invoice_items  = self::table( 'invoice_items' );
 		$projects       = self::table( 'projects' );
 		$agency_settings = self::table( 'agency_settings' );
+		$change_orders   = self::table( 'change_orders' );
 
 		$sql = "
 CREATE TABLE {$clients} (
@@ -140,6 +141,7 @@ CREATE TABLE {$deliverables} (
   status varchar(30) NOT NULL DEFAULT 'draft',
   revision_limit int NOT NULL DEFAULT 2,
   revision_count int NOT NULL DEFAULT 0,
+  scope_status varchar(20) NOT NULL DEFAULT 'in-scope',
   notes text DEFAULT NULL,
   preview_url varchar(1000) DEFAULT NULL,
   sort_order int NOT NULL DEFAULT 0,
@@ -378,6 +380,22 @@ CREATE TABLE {$agency_settings} (
   updated_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY  (id),
   UNIQUE KEY setting_key (setting_key)
+) {$charset};
+
+CREATE TABLE {$change_orders} (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  client_id bigint(20) unsigned NOT NULL,
+  deliverable_id bigint(20) unsigned DEFAULT NULL,
+  project_id bigint(20) unsigned DEFAULT NULL,
+  title varchar(255) NOT NULL,
+  description text DEFAULT NULL,
+  revision_count int NOT NULL DEFAULT 0,
+  amount decimal(10,2) DEFAULT NULL,
+  status varchar(30) NOT NULL DEFAULT 'pending',
+  created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY  (id),
+  KEY client_id (client_id),
+  KEY deliverable_id (deliverable_id)
 ) {$charset};
 ";
 
