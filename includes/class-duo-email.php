@@ -19,6 +19,14 @@ defined( 'ABSPATH' ) || exit;
  */
 class Duo_Email {
 
+	/**
+	 * Human-readable detail of the most recent provider failure (e.g. a SendGrid
+	 * 403 sender-verification message). Captured by the providers via
+	 * Duo_Email_Http / SMTP so test() can surface the real cause to the caller
+	 * instead of a generic guess. Empty when the last send succeeded.
+	 */
+	public static string $last_error = '';
+
 	/* ── Public API ─────────────────────────────────── */
 
 	public static function send( string $to, string $subject, string $body_text ): bool {
@@ -32,7 +40,19 @@ class Duo_Email {
 		return self::get_provider()->send( $to, $subject, $html, $plain );
 	}
 
-	public static function test( string $to ): bool {
+	/**
+	 * Send a test email and report the real outcome.
+	 *
+	 * @return true|WP_Error True on accepted-for-delivery; WP_Error carrying the
+	 *                       actual provider error message on failure (e.g. the
+	 *                       SendGrid 403 sender-verification body). No bare bool
+	 *                       false -- callers get the cause, not a guess.
+	 */
+	public static function test( string $to ) {
+		if ( ! is_email( $to ) ) {
+			return new WP_Error( 'duo_email_invalid_recipient', 'Enter a valid email address to send the test to.' );
+		}
+
 		$agency   = self::get_setting( 'email_from_name', get_option( 'duo_agency_name', get_bloginfo( 'name' ) ) );
 		$provider = self::get_setting( 'email_provider', 'sendgrid' );
 		$html     = self::build( array(
@@ -44,7 +64,18 @@ class Duo_Email {
 			'cta_label'  => 'Open Portal',
 			'cta_url'    => home_url( '/' . DUO_PORTAL_SLUG ),
 		) );
-		return self::send_html( $to, "Email delivery test -- {$agency}", $html );
+
+		self::$last_error = '';
+		$sent = self::send_html( $to, "Email delivery test -- {$agency}", $html );
+
+		if ( $sent ) {
+			return true;
+		}
+
+		$detail = self::$last_error !== ''
+			? self::$last_error
+			: 'The email provider rejected the send. Check your API key / credentials and that your from-address is a verified sender.';
+		return new WP_Error( 'duo_email_test_failed', $detail, array( 'provider' => $provider ) );
 	}
 
 	public static function is_configured(): bool {
@@ -529,6 +560,9 @@ class Duo_Email_SMTP implements Duo_Email_Provider {
 		if ( $host ) remove_action( 'phpmailer_init', $configure );
 
 		if ( ! $result ) {
+			Duo_Email::$last_error = $host
+				? "SMTP send via {$host} failed. Check host, port, username and password."
+				: 'wp_mail() failed. No SMTP host configured and the site cannot send mail.';
 			Duo_Flare::log( 'email_error', 'wp_mail/SMTP send failed', array( 'to' => $to ) );
 		}
 		return $result;
@@ -539,15 +573,45 @@ class Duo_Email_SMTP implements Duo_Email_Provider {
 class Duo_Email_Http {
 	public static function ok( $response, string $provider, string $to ): bool {
 		if ( is_wp_error( $response ) ) {
+			$msg = "{$provider}: " . $response->get_error_message();
+			Duo_Email::$last_error = $msg;
 			Duo_Flare::log( 'email_error', "{$provider} send failed: " . $response->get_error_message(), array( 'to' => $to ) );
 			return false;
 		}
 		$code = (int) wp_remote_retrieve_response_code( $response );
 		if ( $code < 200 || $code >= 300 ) {
-			Duo_Flare::log( 'email_error', "{$provider} HTTP {$code}", array( 'to' => $to, 'response' => wp_remote_retrieve_body( $response ) ) );
+			$body = wp_remote_retrieve_body( $response );
+			Duo_Email::$last_error = "{$provider} HTTP {$code}: " . self::extract_detail( $body );
+			Duo_Flare::log( 'email_error', "{$provider} HTTP {$code}", array( 'to' => $to, 'response' => $body ) );
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * Pull a human-readable reason out of a provider error body. SendGrid/Resend/
+	 * Postmark return JSON; fall back to a trimmed raw body for anything else.
+	 */
+	private static function extract_detail( string $body ): string {
+		$body = trim( $body );
+		if ( $body === '' ) {
+			return 'no response body';
+		}
+		$json = json_decode( $body, true );
+		if ( is_array( $json ) ) {
+			// SendGrid / Mailgun-style { errors: [ { message } ] }.
+			if ( ! empty( $json['errors'][0]['message'] ) ) {
+				return (string) $json['errors'][0]['message'];
+			}
+			// Resend / Postmark-style { message } or { Message }.
+			if ( ! empty( $json['message'] ) ) {
+				return (string) $json['message'];
+			}
+			if ( ! empty( $json['Message'] ) ) {
+				return (string) $json['Message'];
+			}
+		}
+		return mb_substr( $body, 0, 300 );
 	}
 }
 

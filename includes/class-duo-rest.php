@@ -28,6 +28,42 @@ class Duo_REST {
 			'permission_callback' => array( __CLASS__, 'check_read' ),
 		) );
 
+		// ── Agency setup wizard + settings ─────────────────
+		// Setup state drives the first-login wizard gate.
+		register_rest_route( self::API_NAMESPACE, '/agency/setup-state', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'get_setup_state' ),
+			'permission_callback' => array( __CLASS__, 'check_agency' ),
+		) );
+
+		// Mark setup complete (server re-verifies the gates).
+		register_rest_route( self::API_NAMESPACE, '/agency/complete-setup', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'complete_setup' ),
+			'permission_callback' => array( __CLASS__, 'check_agency' ),
+		) );
+
+		// Agency profile + email-provider settings (secrets never returned).
+		register_rest_route( self::API_NAMESPACE, '/agency/settings', array(
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'get_agency_settings' ),
+				'permission_callback' => array( __CLASS__, 'check_agency' ),
+			),
+			array(
+				'methods'             => 'PUT',
+				'callback'            => array( __CLASS__, 'update_agency_settings' ),
+				'permission_callback' => array( __CLASS__, 'check_agency' ),
+			),
+		) );
+
+		// Mandatory email test-send gate. Returns the real provider error on failure.
+		register_rest_route( self::API_NAMESPACE, '/agency/email-test', array(
+			'methods'             => 'POST',
+			'callback'            => array( __CLASS__, 'send_email_test' ),
+			'permission_callback' => array( __CLASS__, 'check_agency' ),
+		) );
+
 		register_rest_route( self::API_NAMESPACE, '/clients', array(
 			array(
 				'methods'             => 'GET',
@@ -690,6 +726,187 @@ class Duo_REST {
 			'roles'        => $user->roles,
 			'client_id'    => $client_id,
 		) );
+	}
+
+	/* ══════════════════════════════════════════════════════
+	   Agency setup wizard + settings
+	   ══════════════════════════════════════════════════════ */
+
+	private const EMAIL_PROVIDERS = array( 'sendgrid', 'resend', 'mailgun', 'postmark', 'smtp' );
+
+	/** Count of clients the agency owns -- gate for "First Client" step. */
+	private static function agency_client_count(): int {
+		return count( Duo_Repo_Clients::get_clients_with_completion() );
+	}
+
+	/** Shared setup-state snapshot used by the wizard gate and the completion check. */
+	private static function setup_state_array(): array {
+		$has_name     = trim( (string) get_option( 'duo_agency_name', '' ) ) !== '';
+		$email_ok     = Duo_Email::is_configured();
+		$client_count = self::agency_client_count();
+		$complete     = Duo_Email::get_setting( 'setup_complete', '' ) === '1';
+
+		return array(
+			'complete'        => $complete,
+			'has_agency_name' => $has_name,
+			'email_configured' => $email_ok,
+			'has_client'      => $client_count > 0,
+			'client_count'    => $client_count,
+		);
+	}
+
+	public static function get_setup_state(): \WP_REST_Response {
+		return new \WP_REST_Response( self::setup_state_array() );
+	}
+
+	/**
+	 * Mark setup complete. Server re-verifies every gate so the flag can never be
+	 * set with an unconfigured email provider or zero clients, even if the UI is
+	 * bypassed.
+	 */
+	public static function complete_setup(): \WP_REST_Response {
+		$state   = self::setup_state_array();
+		$missing = array();
+		if ( ! $state['has_agency_name'] )  $missing[] = 'agency name';
+		if ( ! $state['email_configured'] ) $missing[] = 'a working email provider';
+		if ( ! $state['has_client'] )       $missing[] = 'at least one client';
+
+		if ( $missing ) {
+			return self::bad_request( 'Setup is incomplete -- still missing: ' . implode( ', ', $missing ) . '.' );
+		}
+
+		Duo_Email::set_setting( 'setup_complete', '1' );
+		$state['complete'] = true;
+		return new \WP_REST_Response( $state );
+	}
+
+	/** Current agency profile + email settings. Secrets are never returned -- only presence flags. */
+	public static function get_agency_settings(): \WP_REST_Response {
+		return new \WP_REST_Response( array(
+			// Profile (white-label) -- stored as WP options, mirrors Duo_Assets localize.
+			'agency_name'        => get_option( 'duo_agency_name', get_bloginfo( 'name' ) ),
+			'portal_name'        => get_option( 'duo_portal_name', '' ),
+			'logo_url'           => get_option( 'duo_logo_url', '' ),
+			'primary_color'      => get_option( 'duo_primary_color', '' ),
+			// Email provider config (from duo_agency_settings).
+			'email_provider'     => Duo_Email::get_setting( 'email_provider', 'sendgrid' ),
+			'email_from_name'    => Duo_Email::get_setting( 'email_from_name', get_option( 'duo_agency_name', get_bloginfo( 'name' ) ) ),
+			'email_from_address' => Duo_Email::get_setting( 'email_from_address', get_option( 'admin_email' ) ),
+			'mailgun_domain'     => Duo_Email::get_setting( 'mailgun_domain', '' ),
+			'smtp_host'          => Duo_Email::get_setting( 'smtp_host', '' ),
+			'smtp_port'          => Duo_Email::get_setting( 'smtp_port', '587' ),
+			'smtp_user'          => Duo_Email::get_setting( 'smtp_user', '' ),
+			// Presence flags for secrets -- the UI shows "saved" without exposing the value.
+			'has_api_key'        => Duo_Email::get_api_key() !== '',
+			'has_smtp_pass'      => Duo_Email::get_setting( 'smtp_pass_enc', '' ) !== '',
+			'is_configured'      => Duo_Email::is_configured(),
+		) );
+	}
+
+	/**
+	 * Persist agency profile + email settings. Only keys present in the request are
+	 * touched. Secrets (API key, SMTP password) are stored encrypted and are left
+	 * untouched when the field is omitted or sent empty, so re-saving the form does
+	 * not wipe a previously saved key.
+	 */
+	public static function update_agency_settings( \WP_REST_Request $request ): \WP_REST_Response {
+		$body = $request->get_json_params();
+		if ( ! is_array( $body ) ) {
+			return self::bad_request( 'Invalid request body.' );
+		}
+
+		// ── Profile (white-label) ──
+		if ( array_key_exists( 'agency_name', $body ) ) {
+			$name = sanitize_text_field( $body['agency_name'] );
+			if ( $name !== '' ) {
+				update_option( 'duo_agency_name', $name );
+			}
+		}
+		if ( array_key_exists( 'portal_name', $body ) ) {
+			update_option( 'duo_portal_name', sanitize_text_field( $body['portal_name'] ) );
+		}
+		if ( array_key_exists( 'logo_url', $body ) ) {
+			update_option( 'duo_logo_url', esc_url_raw( $body['logo_url'] ) );
+		}
+		if ( array_key_exists( 'primary_color', $body ) ) {
+			$hex = sanitize_hex_color( $body['primary_color'] );
+			if ( $hex ) {
+				update_option( 'duo_primary_color', $hex );
+			}
+		}
+
+		// ── Email provider ──
+		if ( array_key_exists( 'email_provider', $body ) ) {
+			$provider = strtolower( sanitize_text_field( $body['email_provider'] ) );
+			if ( ! in_array( $provider, self::EMAIL_PROVIDERS, true ) ) {
+				return self::bad_request( 'Unsupported email provider.' );
+			}
+			Duo_Email::set_setting( 'email_provider', $provider );
+		}
+		if ( array_key_exists( 'email_from_name', $body ) ) {
+			Duo_Email::set_setting( 'email_from_name', sanitize_text_field( $body['email_from_name'] ) );
+		}
+		if ( array_key_exists( 'email_from_address', $body ) ) {
+			$from = sanitize_email( $body['email_from_address'] );
+			if ( $from === '' && trim( (string) $body['email_from_address'] ) !== '' ) {
+				return self::bad_request( 'From-address is not a valid email.' );
+			}
+			Duo_Email::set_setting( 'email_from_address', $from );
+		}
+		if ( array_key_exists( 'mailgun_domain', $body ) ) {
+			Duo_Email::set_setting( 'mailgun_domain', sanitize_text_field( $body['mailgun_domain'] ) );
+		}
+		if ( array_key_exists( 'smtp_host', $body ) ) {
+			Duo_Email::set_setting( 'smtp_host', sanitize_text_field( $body['smtp_host'] ) );
+		}
+		if ( array_key_exists( 'smtp_port', $body ) ) {
+			Duo_Email::set_setting( 'smtp_port', (string) absint( $body['smtp_port'] ) );
+		}
+		if ( array_key_exists( 'smtp_user', $body ) ) {
+			Duo_Email::set_setting( 'smtp_user', sanitize_text_field( $body['smtp_user'] ) );
+		}
+
+		// ── Secrets: only written when a non-empty value is supplied ──
+		if ( ! empty( $body['api_key'] ) ) {
+			Duo_Email::set_api_key( trim( (string) $body['api_key'] ) );
+		}
+		if ( ! empty( $body['smtp_pass'] ) ) {
+			Duo_Email::set_setting( 'smtp_pass_enc', Duo_Crypto::encrypt( (string) $body['smtp_pass'] ) );
+		}
+
+		return self::get_agency_settings();
+	}
+
+	/**
+	 * Mandatory email gate. Sends a real test message via the saved provider and
+	 * surfaces the actual provider error (e.g. SendGrid 403 sender verification) on
+	 * failure -- no generic guess.
+	 */
+	public static function send_email_test( \WP_REST_Request $request ): \WP_REST_Response {
+		$body = $request->get_json_params();
+		$to   = sanitize_email( $body['to'] ?? '' );
+
+		if ( ! is_email( $to ) ) {
+			return self::bad_request( 'Enter a valid email address to send the test to.' );
+		}
+
+		$result = Duo_Email::test( $to );
+
+		if ( true === $result ) {
+			return new \WP_REST_Response( array(
+				'ok'      => true,
+				'message' => "Test email sent to {$to}. Check the inbox to confirm delivery.",
+			) );
+		}
+
+		$message  = is_wp_error( $result ) ? $result->get_error_message() : 'Email send failed.';
+		$provider = is_wp_error( $result ) ? ( $result->get_error_data()['provider'] ?? '' ) : '';
+		return new \WP_REST_Response( array(
+			'ok'       => false,
+			'code'     => 'email_test_failed',
+			'message'  => $message,
+			'provider' => $provider,
+		), 400 );
 	}
 
 	/* ══════════════════════════════════════════════════════

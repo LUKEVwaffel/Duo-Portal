@@ -1033,12 +1033,13 @@ class Duo_Admin {
 			exit;
 		}
 
-		$sent = Duo_Email::test( $to );
+		$result = Duo_Email::test( $to );
 
-		if ( $sent ) {
+		if ( true === $result ) {
 			wp_safe_redirect( add_query_arg( 'duo_msg', urlencode( "Test email sent to {$to}." ), admin_url( 'admin.php?page=duo-portal-settings' ) ) );
 		} else {
-			wp_safe_redirect( add_query_arg( 'duo_err', urlencode( 'Test email failed. Check the Error Log for details — likely a SendGrid sender verification or API key issue.' ), admin_url( 'admin.php?page=duo-portal-settings' ) ) );
+			$detail = is_wp_error( $result ) ? $result->get_error_message() : 'Unknown error.';
+			wp_safe_redirect( add_query_arg( 'duo_err', urlencode( 'Test email failed: ' . $detail ), admin_url( 'admin.php?page=duo-portal-settings' ) ) );
 		}
 		exit;
 	}
