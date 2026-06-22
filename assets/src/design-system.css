@@ -709,3 +709,12 @@ textarea.input { resize: vertical; min-height: 80px; line-height: 1.5; }
   .duo-topbar-search { display: none; }
   .duo-main { padding: var(--pad-lg); }
 }
+
+/* Out-of-scope (change-order) deliverable treatment */
+.duo-oos {
+  border-left: 2px solid var(--rust);
+  padding-left: 10px;
+}
+.duo-kanban-card.duo-oos {
+  border-left: 2px solid var(--rust);
+}

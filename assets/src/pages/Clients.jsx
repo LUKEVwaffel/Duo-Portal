@@ -104,6 +104,9 @@ export default function Clients() {
 							<div className="duo-card-row" style={ { marginBottom: '0.5rem' } }>
 								<span className="duo-client-name">{ c.name }</span>
 								<div style={ { display: 'flex', alignItems: 'center', gap: '0.75rem' } }>
+									{ c.billing_status === 'action_needed' && (
+										<span className="badge badge--rust" title="An overdue invoice has paused this account">⚠ Billing</span>
+									) }
 									<span className={ `duo-badge duo-badge--${ c.status }` }>{ c.status }</span>
 									{ c.completion_pct !== undefined && (
 										<ProgressRing pct={ c.completion_pct } size={ 36 } stroke={ 3 } />

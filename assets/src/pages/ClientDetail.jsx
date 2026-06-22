@@ -66,6 +66,15 @@ export default function ClientDetail() {
 	const pendingItems = checklist.filter( ( i ) => i.status !== 'approved' ).slice( 0, 3 );
 	const pct = checklist_total ? Math.round( ( checklist_approved / checklist_total ) * 100 ) : 0;
 
+	async function nudgeChecklist( itemId ) {
+		try {
+			await apiPost( `clients/${ clientId }/nudge`, { type: 'checklist', item_id: itemId } );
+			toast( 'Reminder sent to the client.' );
+		} catch ( err ) {
+			toast( err.message, 'error' );
+		}
+	}
+
 	function showBanner( msg, warn = false ) {
 		setActionMsg( msg );
 		setActionIsWarn( warn );
@@ -153,7 +162,18 @@ export default function ClientDetail() {
 							<li key={ item.id } className="duo-list-item">
 								<div className="duo-list-row">
 									<span className="duo-item-title">{ item.title }</span>
-									<span className={ `duo-badge duo-badge--${ item.status }` }>{ item.status }</span>
+									<span style={ { display: 'inline-flex', gap: 8, alignItems: 'center' } }>
+										<span className={ `duo-badge duo-badge--${ item.status }` }>{ item.status }</span>
+										{ isAgency && (
+											<button
+												className="duo-btn duo-btn--sm duo-btn--outline"
+												onClick={ () => nudgeChecklist( item.id ) }
+												title="Email the client a reminder about this item"
+											>
+												🔔 Nudge
+											</button>
+										) }
+									</span>
 								</div>
 							</li>
 						) ) }
@@ -608,6 +628,20 @@ function DeliverablesCard( { clientId, deliverables, isAgency, onAction, onReloa
 		}
 	}
 
+	const [ nudgingId, setNudgingId ] = useState( null );
+
+	async function nudge( id ) {
+		setNudgingId( id );
+		try {
+			await apiPost( `clients/${ clientId }/nudge`, { type: 'deliverable', item_id: id } );
+			toast( 'Reminder sent to the client.' );
+		} catch ( err ) {
+			toast( err.message, 'error' );
+		} finally {
+			setNudgingId( null );
+		}
+	}
+
 	const approved = deliverables.filter( d => d.status === 'approved' ).length;
 
 	return (
@@ -648,8 +682,11 @@ function DeliverablesCard( { clientId, deliverables, isAgency, onAction, onReloa
 								<span className="duo-kanban-count">{ deliverables.filter( d => d.status === col.status ).length }</span>
 							</div>
 							{ deliverables.filter( d => d.status === col.status ).map( d => (
-								<div key={ d.id } className="duo-kanban-card">
+								<div key={ d.id } className={ `duo-kanban-card${ d.scope_status === 'out-of-scope' ? ' duo-oos' : '' }` }>
 									<p className="duo-item-title" style={ { marginBottom: '0.25rem' } }>{ d.title }</p>
+									{ d.scope_status === 'out-of-scope' && (
+										<span className="badge badge--rust" style={ { marginBottom: 4 } }>⚑ Change order</span>
+									) }
 									{ d.preview_url && (
 										<a href={ d.preview_url } target="_blank" rel="noopener noreferrer" className="duo-preview-link">Preview →</a>
 									) }
@@ -662,11 +699,16 @@ function DeliverablesCard( { clientId, deliverables, isAgency, onAction, onReloa
 			) : (
 				<ul className="duo-list">
 					{ deliverables.map( ( d ) => (
-						<li key={ d.id } className="duo-list-item">
+						<li key={ d.id } className={ `duo-list-item${ d.scope_status === 'out-of-scope' ? ' duo-oos' : '' }` }>
 							<div className="duo-list-row">
 								<span className="duo-item-title">{ d.title }</span>
-								<span className={ `duo-badge duo-badge--${ d.status }` }>
-									{ d.status.replace( /_/g, ' ' ) }
+								<span style={ { display: 'inline-flex', gap: 6, alignItems: 'center' } }>
+									{ d.scope_status === 'out-of-scope' && (
+										<span className="badge badge--rust" title="Exceeded its revision limit — needs a change order">⚑ Change order</span>
+									) }
+									<span className={ `duo-badge duo-badge--${ d.status }` }>
+										{ d.status.replace( /_/g, ' ' ) }
+									</span>
 								</span>
 							</div>
 							{ d.preview_url && (
@@ -701,6 +743,18 @@ function DeliverablesCard( { clientId, deliverables, isAgency, onAction, onReloa
 									onSubmit={ ( notes ) => { onAction( d.id, 'request-changes', notes ); setRequestChangesId( null ); } }
 									onCancel={ () => setRequestChangesId( null ) }
 								/>
+							) }
+							{ isAgency && d.status !== 'approved' && (
+								<div className="duo-action-row">
+									<button
+										className="duo-btn duo-btn--sm duo-btn--outline"
+										onClick={ () => nudge( d.id ) }
+										disabled={ nudgingId === d.id }
+										title="Email the client a reminder about this deliverable"
+									>
+										{ nudgingId === d.id ? 'Sending…' : '🔔 Nudge client' }
+									</button>
+								</div>
 							) }
 						</li>
 					) ) }
