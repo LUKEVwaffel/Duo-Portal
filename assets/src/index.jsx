@@ -3,6 +3,7 @@ import { RouterProvider } from 'react-router-dom';
 import { buildRouter } from './router';
 import { ToastProvider } from './components/Toast';
 import { installFlare } from './flare';
+import './design-system.css';
 import './styles.css';
 
 installFlare();

@@ -52,6 +52,17 @@ class Duo_Assets {
 
 		$asset = require $asset_file;
 
+		// Approved design-system typography (Bebas Neue / Montserrat / JetBrains Mono / Fraunces).
+		// Preconnect first so the font CSS request starts without an extra DNS+TLS round-trip.
+		wp_enqueue_style( 'duo-fonts-preconnect', 'https://fonts.googleapis.com', array(), null );
+		wp_enqueue_style( 'duo-fonts-preconnect-gstatic', 'https://fonts.gstatic.com', array(), null );
+		wp_enqueue_style(
+			'duo-portal-fonts',
+			'https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,400&family=JetBrains+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&display=swap',
+			array(),
+			null
+		);
+
 		wp_enqueue_script(
 			'duo-portal-app',
 			DUO_PORTAL_URL . 'build/index.jsx.js',
