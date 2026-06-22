@@ -6,6 +6,7 @@ import { PageLoading } from './components/Skeleton';
 import { flareReport } from './flare';
 import OnboardingTour from './components/OnboardingTour';
 import SetupWizard from './pages/SetupWizard';
+import Icon from './components/ui/Icon';
 
 /* ── Error Boundary ─────────────────────────────────────── */
 
@@ -149,6 +150,8 @@ function AppShell() {
 
 	// Agency first-login setup gate. null = still checking.
 	const [ setup, setSetup ] = React.useState( null );
+	// Mobile off-canvas sidebar (collapses below 768px).
+	const [ navOpen, setNavOpen ] = React.useState( false );
 
 	// White-label: apply primary color override if set
 	React.useEffect( () => {
@@ -166,9 +169,6 @@ function AppShell() {
 			.then( setSetup )
 			.catch( () => setSetup( { complete: true } ) ); // never hard-block on a fetch error
 	}, [ loading, user, isAgency ] );
-
-	const linkClass = ( { isActive } ) =>
-		`duo-nav-link${ isActive ? ' active' : '' }`;
 
 	if ( loading ) return <PageLoading />;
 
@@ -215,82 +215,128 @@ function AppShell() {
 		.join( '' )
 		.toUpperCase();
 
+	const navItems = ( isClient && clientId )
+		? [
+			{ to: `${ base }/clients/${ clientId }`, icon: 'home',  label: 'My Portal' },
+			{ to: `${ base }/inbox`,                 icon: 'inbox', label: <InboxNavItem /> },
+		]
+		: [
+			{ to: `${ base }/dashboard`, icon: 'home',    label: 'Dashboard' },
+			{ to: `${ base }/clients`,   icon: 'clients', label: 'Clients' },
+			{ to: `${ base }/inbox`,     icon: 'inbox',   label: <InboxNavItem /> },
+		];
+
+	const sbLinkClass = ( { isActive } ) => `duo-sb-link${ isActive ? ' active' : '' }`;
+	const roleLabel = isAgency ? 'Agency' : isStaff ? 'Staff' : 'Client';
+
 	return (
-		<div className="duo-app">
-			<header className="duo-header">
-				<div className="duo-header-inner">
+		<div className={ `duo-shell${ navOpen ? ' nav-open' : '' }` }>
+			<aside className="duo-sidebar">
+				<div className="duo-sb-brand">
 					{ portalCfg.logoUrl ? (
-						<img src={ portalCfg.logoUrl } alt={ portalName } className="duo-header-logo" />
+						<img src={ portalCfg.logoUrl } alt={ portalName } className="duo-sb-logo" />
 					) : (
 						<span className="duo-logo">
 							<span className="duo-logo-mark">
-								<svg viewBox="0 0 24 24">
-									<path d="M12 2L2 7l10 5 10-5-10-5z" />
-									<path d="M2 17l10 5 10-5" />
-									<path d="M2 12l10 5 10-5" />
-								</svg>
+								<svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z" /><path d="M2 17l10 5 10-5" /><path d="M2 12l10 5 10-5" /></svg>
 							</span>
 							{ portalName }
 						</span>
 					) }
-
-					<nav className="duo-nav">
-						{ isClient && clientId ? (
-							<>
-								<NavLink to={ `${ base }/clients/${ clientId }` } className={ linkClass }>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-									My Portal
-								</NavLink>
-								<NavLink to={ `${ base }/inbox` } className={ linkClass }>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-									<InboxNavItem />
-								</NavLink>
-							</>
-						) : (
-							<>
-								<NavLink to={ `${ base }/dashboard` } className={ linkClass }>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-									Dashboard
-								</NavLink>
-								<NavLink to={ `${ base }/clients` } className={ linkClass }>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-									Clients
-								</NavLink>
-								<NavLink to={ `${ base }/inbox` } className={ linkClass }>
-									<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
-									<InboxNavItem />
-								</NavLink>
-							</>
-						) }
-					</nav>
-
-					<div className="duo-user-badge">
-						<ReportProblemButton />
-						<span className="duo-user-name">{ user.display_name }</span>
-						<div className="duo-avatar" title={ user.user_email }>
-							{ initials }
-						</div>
-						<a
-							href={ portalCfg.logoutUrl || '/wp-login.php?action=logout' }
-							className="duo-logout-btn"
-							title="Sign out"
-						>
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-								<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-								<polyline points="16 17 21 12 16 7" />
-								<line x1="21" y1="12" x2="9" y2="12" />
-							</svg>
-						</a>
-					</div>
+					<div className="duo-sb-tag">{ roleLabel } · Duo Portal</div>
 				</div>
-			</header>
 
-			<main className="duo-main">
-				<PageTransition>
-					<Outlet />
-				</PageTransition>
-			</main>
+				<nav className="duo-sb-nav">
+					{ navItems.map( ( it, i ) => (
+						<NavLink key={ i } to={ it.to } end className={ sbLinkClass } onClick={ () => setNavOpen( false ) }>
+							<Icon name={ it.icon } size={ 15 } />
+							<span style={ { flex: 1 } }>{ it.label }</span>
+						</NavLink>
+					) ) }
+				</nav>
+
+				<div className="duo-sb-foot">
+					<div className="avatar" style={ { background: 'var(--rust)', color: '#fff' } } title={ user.user_email }>{ initials }</div>
+					<div style={ { flex: 1, minWidth: 0 } }>
+						<div className="truncate" style={ { fontSize: 12.5, color: 'var(--cream)', fontWeight: 600 } }>{ user.display_name }</div>
+						<div style={ { fontSize: 10.5, color: 'var(--fg-faint)' } }>{ roleLabel }</div>
+					</div>
+					<a href={ portalCfg.logoutUrl || '/wp-login.php?action=logout' } className="btn btn--icon btn--quiet" title="Sign out">
+						<Icon name="logout" size={ 15 } />
+					</a>
+				</div>
+			</aside>
+
+			{ navOpen && <div className="duo-sb-scrim" onClick={ () => setNavOpen( false ) } /> }
+
+			<div className="duo-shell-main">
+				<header className="duo-topbar">
+					<button className="btn btn--icon btn--quiet duo-sb-toggle" onClick={ () => setNavOpen( ( o ) => ! o ) } aria-label="Toggle navigation">
+						<Icon name="list" size={ 18 } />
+					</button>
+					<Breadcrumbs base={ base } />
+					<div className="duo-topbar-search">
+						<Icon name="search" size={ 14 } />
+						<input className="input" placeholder="Search clients, deliverables, files…" aria-label="Search" />
+					</div>
+					<div className="duo-topbar-actions">
+						<ReportProblemButton />
+						<button className="btn btn--icon btn--quiet" aria-label="Notifications" style={ { position: 'relative' } }>
+							<Icon name="bell" size={ 16 } />
+						</button>
+					</div>
+				</header>
+
+				<main className="duo-main">
+					<PageTransition>
+						<Outlet />
+					</PageTransition>
+				</main>
+			</div>
 			{ isClient && <OnboardingTour /> }
+		</div>
+	);
+}
+
+/* ── Breadcrumbs (derived from route) ───────────────────── */
+
+function Breadcrumbs( { base } ) {
+	const location = useLocation();
+	const rest = location.pathname.replace( base, '' ).split( '/' ).filter( Boolean );
+
+	const TITLES = {
+		dashboard: 'Dashboard',
+		clients: 'Clients',
+		inbox: 'Inbox',
+		checklist: 'Onboarding',
+		onboarding: 'Onboarding',
+		analytics: 'Analytics',
+		reports: 'Reports',
+		contracts: 'Contracts',
+		invoices: 'Invoices',
+	};
+
+	const crumbs = [];
+	if ( rest[ 0 ] === 'clients' && rest[ 1 ] ) {
+		crumbs.push( { label: 'Clients', to: `${ base }/clients` } );
+		const leaf = rest[ 2 ] ? TITLES[ rest[ 2 ] ] || 'Client' : 'Client';
+		crumbs.push( { label: leaf } );
+	} else {
+		crumbs.push( { label: TITLES[ rest[ 0 ] ] || 'Dashboard' } );
+	}
+
+	return (
+		<div className="duo-crumbs">
+			{ crumbs.map( ( c, i ) => (
+				<React.Fragment key={ i }>
+					{ c.to ? (
+						<NavLink to={ c.to } className="duo-crumb-link">{ c.label }</NavLink>
+					) : (
+						<span className="duo-crumb-current">{ c.label }</span>
+					) }
+					{ i < crumbs.length - 1 && <Icon name="chevR" size={ 12 } stroke={ 1.4 } /> }
+				</React.Fragment>
+			) ) }
 		</div>
 	);
 }
