@@ -1,10 +1,11 @@
 import React, { Component } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth-context';
-import { getBasePath } from './api';
+import { getBasePath, apiFetch } from './api';
 import { PageLoading } from './components/Skeleton';
 import { flareReport } from './flare';
 import OnboardingTour from './components/OnboardingTour';
+import SetupWizard from './pages/SetupWizard';
 
 /* ── Error Boundary ─────────────────────────────────────── */
 
@@ -146,6 +147,9 @@ function AppShell() {
 	const clientId  = window.duoPortal?.clientId;
 	const portalCfg = window.duoPortal || {};
 
+	// Agency first-login setup gate. null = still checking.
+	const [ setup, setSetup ] = React.useState( null );
+
 	// White-label: apply primary color override if set
 	React.useEffect( () => {
 		if ( portalCfg.primaryColor ) {
@@ -153,6 +157,15 @@ function AppShell() {
 			document.documentElement.style.setProperty( '--primary-hover', portalCfg.primaryColor );
 		}
 	}, [] );
+
+	// Only agency admins gate on setup. Everyone else passes straight through.
+	React.useEffect( () => {
+		if ( loading ) return;
+		if ( ! user || ! isAgency ) { setSetup( { complete: true } ); return; }
+		apiFetch( 'agency/setup-state' )
+			.then( setSetup )
+			.catch( () => setSetup( { complete: true } ) ); // never hard-block on a fetch error
+	}, [ loading, user, isAgency ] );
 
 	const linkClass = ( { isActive } ) =>
 		`duo-nav-link${ isActive ? ' active' : '' }`;
@@ -181,6 +194,17 @@ function AppShell() {
 					Log in
 				</a>
 			</div>
+		);
+	}
+
+	// Agency setup gate: full-screen wizard until setup is complete.
+	if ( isAgency && setup === null ) return <PageLoading />;
+	if ( isAgency && setup && ! setup.complete ) {
+		return (
+			<SetupWizard
+				initialState={ setup }
+				onComplete={ () => setSetup( { ...setup, complete: true } ) }
+			/>
 		);
 	}
 

@@ -44,6 +44,10 @@ export function apiPatch( endpoint, body ) {
 	return apiFetch( endpoint, { method: 'PATCH', body } );
 }
 
+export function apiPut( endpoint, body ) {
+	return apiFetch( endpoint, { method: 'PUT', body } );
+}
+
 export function apiDelete( endpoint ) {
 	return apiFetch( endpoint, { method: 'DELETE' } );
 }
